@@ -34,6 +34,8 @@ public sealed class SourceAliasTests
         await Assert.That(mutable.Aliased).IsEqualTo(1);
         await Assert.That(mutable.Direct).IsEqualTo(mutable.Aliased);
         await Assert.That(mutable.AliasName).IsEqualTo("S");
+        await Assert.That(mutable.Conditional).IsEqualTo(1);
+        await Assert.That(properties["Conditional"].GetDefaultAttribute()!.Value).IsEqualTo(mutable.Conditional);
 
         using var connection = new SqliteConnection(fixture.Database.Provider.ConnectionString);
         connection.Open();
@@ -48,6 +50,7 @@ public sealed class SourceAliasTests
         await Assert.That(persisted.Aliased).IsEqualTo(mutable.Aliased);
         await Assert.That(persisted.Direct).IsEqualTo(mutable.Direct);
         await Assert.That(persisted.AliasName).IsEqualTo(mutable.AliasName);
+        await Assert.That(persisted.Conditional).IsEqualTo(mutable.Conditional);
     }
 
     [Test]
@@ -144,6 +147,7 @@ public abstract partial class AliasDefaults(IRowData row, IDataSourceAccess sour
     [Column("aliased"), Default((I)1)] public abstract int Aliased { get; }
     [Column("direct"), Default((int)1)] public abstract int Direct { get; }
     [Column("alias_name"), Default(nameof(S))] public abstract string AliasName { get; }
+    [Column("conditional"), Default(nameof(S) == "S" ? (I)1 : 2)] public abstract int Conditional { get; }
 }
 
 #nullable disable

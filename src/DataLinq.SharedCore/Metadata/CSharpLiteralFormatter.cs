@@ -11,6 +11,24 @@ internal static class CSharpLiteralFormatter
     public static string FormatChar(char value) =>
         $"'{Escape(value, quote: '\'')}'";
 
+    public static string FormatSingle(float value) => value switch
+    {
+        float.NaN => "global::System.Single.NaN",
+        float.PositiveInfinity => "global::System.Single.PositiveInfinity",
+        float.NegativeInfinity => "global::System.Single.NegativeInfinity",
+        0 when float.IsNegativeInfinity(1f / value) => "-0.0F",
+        _ => value.ToString("R", CultureInfo.InvariantCulture) + "F"
+    };
+
+    public static string FormatDouble(double value) => value switch
+    {
+        double.NaN => "global::System.Double.NaN",
+        double.PositiveInfinity => "global::System.Double.PositiveInfinity",
+        double.NegativeInfinity => "global::System.Double.NegativeInfinity",
+        0 when double.IsNegativeInfinity(1d / value) => "-0.0D",
+        _ => value.ToString("R", CultureInfo.InvariantCulture) + "D"
+    };
+
     private static string Escape(string value, char quote)
     {
         var builder = new StringBuilder(value.Length);

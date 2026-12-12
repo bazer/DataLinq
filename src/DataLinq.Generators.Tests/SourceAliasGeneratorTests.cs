@@ -94,6 +94,7 @@ public sealed class SourceAliasGeneratorTests : GeneratorTestBase
             [Column("other"), Default(S.Active)] public abstract AccountStatus Other { get; }
             [Column("direct"), Default(AccountStatus.Active)] public abstract AccountStatus Direct { get; }
             [Column("alias_name"), Default(nameof(S))] public abstract string AliasName { get; }
+            [Column("conditional"), Default(nameof(S) == "S" ? 1 : 2)] public abstract int Conditional { get; }
             """), "namespace AliasTests; public enum AccountStatus { Active = 7 }");
         foreach (var property in new[] { "Status", "Other", "Direct" })
             await AssertGeneratedProperty(compilation, "Customer", property, "AliasTests.AccountStatus", false);
@@ -103,7 +104,29 @@ public sealed class SourceAliasGeneratorTests : GeneratorTestBase
         await Assert.That(code).Contains("this.Other = global::AliasTests.AccountStatus.Active;");
         await Assert.That(code).Contains("this.Direct = AccountStatus.Active;");
         await Assert.That(code).Contains("this.AliasName = \"S\";");
+        await Assert.That(code).Contains("this.Conditional = \"S\" == \"S\" ? 1 : 2;");
         await Assert.That(code).Contains("new global::DataLinq.Attributes.DefaultAttribute(\"S\", \"nameof(S)\")");
+    }
+
+    [Test]
+    public async Task AliasedNonFiniteDefaultsUseNamedFloatingPointConstants()
+    {
+        var compilation = Compile(Imports + Database(), """
+            using D = System.Double;
+            using F = System.Single;
+
+            """ + Imports + Model("""
+            [Column("dn"), Default(D.NaN)] public abstract double DoubleNaN { get; }
+            [Column("dp"), Default(D.PositiveInfinity)] public abstract double DoublePositive { get; }
+            [Column("dm"), Default(D.NegativeInfinity)] public abstract double DoubleNegative { get; }
+            [Column("fn"), Default(F.NaN)] public abstract float SingleNaN { get; }
+            [Column("fp"), Default(F.PositiveInfinity)] public abstract float SinglePositive { get; }
+            [Column("fm"), Default(F.NegativeInfinity)] public abstract float SingleNegative { get; }
+            """));
+        var metadata = compilation.SyntaxTrees.Single(t => t.FilePath.EndsWith("CustomerDb.DataLinqMetadata.cs", StringComparison.Ordinal)).ToString();
+        foreach (var (type, alias) in new[] { ("Double", "D"), ("Single", "F") })
+        foreach (var member in new[] { "NaN", "PositiveInfinity", "NegativeInfinity" })
+            await Assert.That(metadata).Contains($"DefaultAttribute(global::System.{type}.{member}, \"{alias}.{member}\")");
     }
 
     [Test]

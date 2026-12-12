@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using DataLinq;
 using DataLinq.Config;
+using DataLinq.Core.Factories.Models;
 using DataLinq.ErrorHandling;
 using DataLinq.Metadata;
 using DataLinq.SQLite;
@@ -12,6 +13,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Data.Sqlite;
 using ThrowAway;
+using ThrowAway.Extensions;
 
 namespace DataLinq.Tests.Unit.Core;
 
@@ -137,6 +139,73 @@ public class ModelGeneratorModelDirectoryTests
 
     [Test]
     [NotInParallel]
+    [Arguments("(I)(1 + 1)")]
+    [Arguments("nameof(I) == \"I\" ? 1 : 2")]
+    public async Task UnsupportedDefaultExpressionsOmitTheAliasSuggestion(string expression)
+    {
+        using var fixture = ModelGeneratorFixture.Create(displayNameType: "INTEGER");
+        ThrowIfFailed(fixture.Generate(readExistingModels: false));
+        var account = Path.Combine(fixture.ModelDirectory, "Account.cs");
+        var source = "using I = System.Int32;\n" + File.ReadAllText(account)
+            .Replace("[Column(\"display_name\")]", $"[Default({expression}), Column(\"display_name\")]");
+        File.WriteAllText(account, source);
+
+        var rejected = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
+        await Assert.That(rejected.HasFailed).IsTrue();
+        var issue = DataLinqDiagnosticIssue.FromFailure(rejected.Failure).Single();
+        await Assert.That(issue.Message).Contains("Write the default without aliases");
+        await Assert.That(issue.Message).DoesNotContain("Use '");
+    }
+
+    [Test]
+    [NotInParallel]
+    [Arguments("using Maybe = System.Nullable<int>;", "Maybe", "int?")]
+    [Arguments("using Maybe = global::System.Nullable<System.Int32>;", "Maybe", "int?")]
+    [Arguments("using I = System.Int32;", "(I)1", "(int)1")]
+    [Arguments("using Bcl = System;", "(Bcl::Int32)1", "(int)1")]
+    public async Task SuggestedAliasEditRegeneratesCompilesAndExecutes(string import, string use, string expected)
+    {
+        using var fixture = ModelGeneratorFixture.Create(displayNameType: "INTEGER");
+        ThrowIfFailed(fixture.Generate(readExistingModels: false));
+        var account = Path.Combine(fixture.ModelDirectory, "Account.cs");
+        var source = import + Environment.NewLine + File.ReadAllText(account);
+        var isCast = use.StartsWith('(');
+        source = isCast
+            ? source.Replace("[Column(\"display_name\")]", $"[Default({use}), Column(\"display_name\")]")
+            : source.Replace("int? DisplayName", $"{use} DisplayName");
+        File.WriteAllText(account, source);
+
+        var rejected = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
+        await Assert.That(rejected.HasFailed).IsTrue();
+        var issue = DataLinqDiagnosticIssue.FromFailure(rejected.Failure).Single();
+        var span = issue.SourceLocation!.Value.Span!.Value;
+        await Assert.That(source.Substring(span.Start, span.Length)).IsEqualTo(use);
+        var suggestion = issue.Message.Split("Use '").Last().Split("' directly").First();
+        await Assert.That(suggestion).IsEqualTo(expected);
+        File.WriteAllText(account, source.Remove(span.Start, span.Length).Insert(span.Start, suggestion));
+
+        // Read the edited model before regeneration takes primitive defaults from the database.
+        var edited = new MetadataFromFileFactory(new MetadataFromFileFactoryOptions())
+            .ReadFiles("AppDb", [fixture.ModelDirectory]).ValueOrException().Single();
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = new SqlFromSQLiteFactory().GetCreateTables(edited, true).ValueOrException().Text;
+        command.ExecuteNonQuery();
+        command.CommandText = "INSERT INTO account DEFAULT VALUES; SELECT display_name FROM account;";
+        var stored = command.ExecuteScalar();
+        if (isCast)
+            await Assert.That(stored).IsEqualTo(1L);
+        else
+            await Assert.That(stored).IsEqualTo(DBNull.Value);
+
+        var result = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
+        ThrowIfFailed(result);
+        AssertRegeneratedModelsCompile(fixture, result.Value);
+    }
+
+    [Test]
+    [NotInParallel]
     [Arguments(false)]
     [Arguments(true)]
     public async Task NestedEnumShadowsFileAliasInPropertyAndDefault(bool separateFile)
@@ -179,10 +248,15 @@ public class ModelGeneratorModelDirectoryTests
         var regenerated = File.ReadAllText(account);
         await Assert.That(regenerated).Contains("Default(AccountStatus.Active)");
         await Assert.That(regenerated).DoesNotContain("using System.String;");
+        AssertRegeneratedModelsCompile(fixture, result.Value);
+    }
+
+    private static void AssertRegeneratedModelsCompile(ModelGeneratorFixture fixture, DatabaseDefinition database)
+    {
         var files = Directory.EnumerateFiles(fixture.ModelDirectory, "*.cs").Select(path =>
             CSharpSyntaxTree.ParseText(File.ReadAllText(path), path: path));
         var generated = new GeneratorFileFactory(new GeneratorFileFactoryOptions())
-            .CreateModelFiles(result.Value).Select(file => CSharpSyntaxTree.ParseText(file.contents, path: file.path));
+            .CreateModelFiles(database).Select(file => CSharpSyntaxTree.ParseText(file.contents, path: file.path));
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
             .Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path));
         var compilation = CSharpCompilation.Create("RegeneratedModels", files.Concat(generated), references,
@@ -262,7 +336,7 @@ public class ModelGeneratorModelDirectoryTests
         public string BasePath { get; }
         public string ModelDirectory { get; }
 
-        public static ModelGeneratorFixture Create()
+        public static ModelGeneratorFixture Create(string displayNameType = "TEXT NOT NULL")
         {
             SQLiteProvider.RegisterProvider();
 
@@ -274,10 +348,10 @@ public class ModelGeneratorModelDirectoryTests
             connection.Open();
             using var command = connection.CreateCommand();
             command.CommandText =
-                """
+                $"""
                 CREATE TABLE "account" (
                     "id" INTEGER PRIMARY KEY AUTOINCREMENT,
-                    "display_name" TEXT NOT NULL
+                    "display_name" {displayNameType}
                 );
                 """;
             command.ExecuteNonQuery();

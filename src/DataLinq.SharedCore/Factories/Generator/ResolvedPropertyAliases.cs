@@ -14,15 +14,19 @@ internal readonly record struct ResolvedPropertyAliases(
     string? DefaultExpression,
     object? DefaultValue)
 {
-    internal static string Expand(string text, SyntaxNode source, IdentifierNameSyntax id, string target)
+    internal static InvocationExpressionSyntax? GetNameOfInvocation(IdentifierNameSyntax id) =>
+        id.Parent is ArgumentSyntax { Parent.Parent: InvocationExpressionSyntax invocation } &&
+        invocation.Expression is IdentifierNameSyntax { Identifier.Text: "nameof" } ? invocation : null;
+
+    internal static string Expand(string text, SyntaxNode source, SyntaxNode use, string target)
     {
-        var end = id.Span.End;
-        if (id.Parent is AliasQualifiedNameSyntax qualified && qualified.Alias == id)
+        var end = use.Span.End;
+        if (use.Parent is AliasQualifiedNameSyntax qualified && qualified.Alias == use)
         {
             end = qualified.ColonColonToken.Span.End;
             target += ".";
         }
-        var start = id.SpanStart - source.SpanStart;
-        return text.Remove(start, end - id.SpanStart).Insert(start, target);
+        var start = use.SpanStart - source.SpanStart;
+        return text.Remove(start, end - use.SpanStart).Insert(start, target);
     }
 }

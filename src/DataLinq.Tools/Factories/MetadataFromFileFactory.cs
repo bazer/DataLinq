@@ -206,11 +206,38 @@ public class MetadataFromFileFactory
     private static string? DirectSpelling(SyntaxNode syntax, IdentifierNameSyntax identifier, UsingDirectiveSyntax alias)
     {
         // nameof(S) names the alias itself. Substituting its target changes the value.
-        if (identifier.Parent is ArgumentSyntax { Parent.Parent: InvocationExpressionSyntax invocation } &&
-            invocation.Expression is IdentifierNameSyntax { Identifier.Text: "nameof" })
+        if (ResolvedPropertyAliases.GetNameOfInvocation(identifier) is { } invocation)
             return syntax == invocation ? SymbolDisplay.FormatLiteral(identifier.Identifier.ValueText, quote: true) : null;
 
-        return ResolvedPropertyAliases.Expand(syntax.ToString(), syntax, identifier, alias.NamespaceOrType.ToString());
+        var direct = ResolvedPropertyAliases.Expand(syntax.ToString(), syntax, identifier, alias.NamespaceOrType.ToString());
+        // The file reader recognizes nullable syntax and primitive casts by their C# spelling.
+        if (syntax.Parent is PropertyDeclarationSyntax &&
+            SyntaxFactory.ParseTypeName(direct) is QualifiedNameSyntax { Right: GenericNameSyntax nullable } type &&
+            type.Left.ToString() is "System" or "global::System" &&
+            nullable.Identifier.ValueText == "Nullable" && nullable.TypeArgumentList.Arguments.Count == 1)
+            return KeywordOrTypeName(nullable.TypeArgumentList.Arguments[0]) + "?";
+
+        if (identifier.Ancestors().OfType<CastExpressionSyntax>().Any())
+        {
+            if (SyntaxFactory.ParseExpression(direct) is not CastExpressionSyntax cast)
+                return null;
+            var literal = cast.WithType(SyntaxFactory.ParseTypeName(KeywordOrTypeName(cast.Type)));
+            return SyntaxParser.TryParseLiteralAttributeValue(literal, out _) ? literal.ToString() : null;
+        }
+
+        return direct;
+    }
+
+    private static string KeywordOrTypeName(TypeSyntax type)
+    {
+        if (type is QualifiedNameSyntax { Right: IdentifierNameSyntax name } qualified &&
+            qualified.Left.ToString() is "System" or "global::System")
+        {
+            var keyword = MetadataTypeConverter.GetKeywordName(name.Identifier.ValueText);
+            if (keyword != name.Identifier.ValueText)
+                return keyword;
+        }
+        return type.ToString();
     }
 
     private IEnumerable<SyntaxTree> ReadExternalProjectEnumSyntaxTrees(

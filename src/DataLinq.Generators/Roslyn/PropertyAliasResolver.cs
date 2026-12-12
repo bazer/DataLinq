@@ -100,8 +100,14 @@ internal static class PropertyAliasResolver
             }
 
             // Apply replacements from the end so earlier source offsets remain valid.
-            expanded = ResolvedPropertyAliases.Expand(expanded ?? expression.ToString(), expression, id,
-                target.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
+            // A non-string default can still depend on the name of the alias itself.
+            expanded ??= expression.ToString();
+            if (ResolvedPropertyAliases.GetNameOfInvocation(id) is { } invocation &&
+                model.GetConstantValue(invocation, token) is { HasValue: true, Value: string name })
+                expanded = ResolvedPropertyAliases.Expand(expanded, expression, invocation, SymbolDisplay.FormatLiteral(name, quote: true));
+            else
+                expanded = ResolvedPropertyAliases.Expand(expanded, expression, id,
+                    target.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
         }
         return (expanded, constant);
     }

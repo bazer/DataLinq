@@ -1278,7 +1278,7 @@ public class SyntaxParser
             : ParseAttributeArgument(argument);
     }
 
-    private static bool TryParseLiteralAttributeValue(ExpressionSyntax expression, out object value)
+    internal static bool TryParseLiteralAttributeValue(ExpressionSyntax expression, out object value)
     {
         if (expression is ParenthesizedExpressionSyntax parenthesizedExpression)
             return TryParseLiteralAttributeValue(parenthesizedExpression.Expression, out value);
