@@ -8,6 +8,8 @@ using DataLinq.ErrorHandling;
 using DataLinq.Metadata;
 using DataLinq.SQLite;
 using DataLinq.Tools;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Data.Sqlite;
 using ThrowAway;
 
@@ -86,6 +88,91 @@ public class ModelGeneratorModelDirectoryTests
         await Assert.That(regenerated).Contains("[Column(\"display_name\")]");
         await Assert.That(regenerated).Contains("public abstract AccountDisplayName Name { get; }");
     }
+
+    [Test]
+    [NotInParallel]
+    [Arguments("using Text = System.String;", "Text", "Text", "System.String")]
+    [Arguments("using Bcl = System;", "Bcl.String", "Bcl", "System.String")]
+    [Arguments("using Bcl = System;", "Bcl::String", "Bcl", "System.String")]
+    [Arguments("global using Field = byte[];", "Field", "Field", "byte[]")]
+    [Arguments("using Element = System.Byte;", "Element[]", "Element", "System.Byte[]")]
+    [Arguments("using S = DataLinq.Tests.GeneratedModels.AccountStatus;", "S.Active", "S", "DataLinq.Tests.GeneratedModels.AccountStatus.Active")]
+    [Arguments("global using S = DataLinq.Tests.GeneratedModels.AccountStatus;", "S.Active", "S", "DataLinq.Tests.GeneratedModels.AccountStatus.Active")]
+    public async Task ReadExistingAliasesFailAtTheUseBeforeOverwritingFiles(string import, string use, string alias, string target)
+    {
+        using var fixture = ModelGeneratorFixture.Create();
+        ThrowIfFailed(fixture.Generate(readExistingModels: false));
+        var account = Path.Combine(fixture.ModelDirectory, "Account.cs");
+        var source = File.ReadAllText(account);
+        if (import.StartsWith("global ", StringComparison.Ordinal))
+            File.WriteAllText(Path.Combine(fixture.ModelDirectory, "Aliases.cs"), import);
+        else
+            source = import + Environment.NewLine + source;
+
+        source = use == "S.Active"
+            ? AddEnumDefault(fixture, source, use)
+            : source.Replace("string DisplayName", $"{use} DisplayName");
+        File.WriteAllText(account, source);
+        var before = Snapshot(fixture.ModelDirectory);
+
+        var result = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
+
+        await Assert.That(result.HasFailed).IsTrue();
+        await Assert.That(Snapshot(fixture.ModelDirectory)).IsEqualTo(before);
+        var issue = DataLinqDiagnosticIssue.FromFailure(result.Failure).Single();
+        await Assert.That(issue.FailureType).IsEqualTo(DLFailureType.InvalidModel);
+        await Assert.That(issue.Message).Contains(use == "S.Active" ? "Account.Status" : "Account.DisplayName");
+        await Assert.That(issue.Message).Contains($"alias '{alias}'");
+        await Assert.That(issue.Message).Contains($"Use '{target}' directly");
+        var location = issue.SourceLocation!.Value;
+        await Assert.That(location.File.FullPath).IsEqualTo(account);
+        var span = location.Span!.Value;
+        await Assert.That(source.Substring(span.Start, span.Length)).IsEqualTo(use);
+        await Assert.That(span.Start).IsEqualTo(source.LastIndexOf(use, StringComparison.Ordinal));
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task DirectDefaultRegeneratesAndCompilesWithUnusedAndOutOfScopeAliases()
+    {
+        using var fixture = ModelGeneratorFixture.Create();
+        ThrowIfFailed(fixture.Generate(readExistingModels: false));
+        var account = Path.Combine(fixture.ModelDirectory, "Account.cs");
+        var source = AddEnumDefault(fixture, File.ReadAllText(account), "AccountStatus.Active");
+        File.WriteAllText(account, "using Unused = System.String;\nusing Active = System.Int32;\n" + source +
+            "\nnamespace Other { using AccountStatus = System.String; }");
+
+        var result = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
+
+        ThrowIfFailed(result);
+        var regenerated = File.ReadAllText(account);
+        await Assert.That(regenerated).Contains("Default(AccountStatus.Active)");
+        await Assert.That(regenerated).DoesNotContain("using System.String;");
+        var files = Directory.EnumerateFiles(fixture.ModelDirectory, "*.cs").Select(path =>
+            CSharpSyntaxTree.ParseText(File.ReadAllText(path), path: path));
+        var generated = new GeneratorFileFactory(new GeneratorFileFactoryOptions())
+            .CreateModelFiles(result.Value).Select(file => CSharpSyntaxTree.ParseText(file.contents, path: file.path));
+        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+            .Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path));
+        var compilation = CSharpCompilation.Create("RegeneratedModels", files.Concat(generated), references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        if (errors.Length != 0)
+            throw new InvalidOperationException(string.Join(Environment.NewLine, errors.Select(error => error.ToString())));
+    }
+
+    private static string AddEnumDefault(ModelGeneratorFixture fixture, string source, string expression)
+    {
+        File.WriteAllText(Path.Combine(fixture.ModelDirectory, "AccountStatus.cs"),
+            "namespace DataLinq.Tests.GeneratedModels; public enum AccountStatus { Active = 1 }");
+        return source.Replace("string DisplayName", "AccountStatus Status")
+            .Replace("[Column(\"display_name\")]", $"[Default({expression}), Column(\"display_name\")]");
+    }
+
+    private static string Snapshot(string directory) => string.Join("\n", Directory
+        .EnumerateFiles(directory, "*", SearchOption.AllDirectories)
+        .OrderBy(path => path, StringComparer.Ordinal)
+        .Select(path => $"{path} {Convert.ToBase64String(File.ReadAllBytes(path))}"));
 
     [Test]
     [NotInParallel] // The existing fixture initializes process-global provider registries.

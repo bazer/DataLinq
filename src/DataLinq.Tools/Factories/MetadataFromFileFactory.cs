@@ -112,6 +112,11 @@ public class MetadataFromFileFactory
             ? ReadExternalProjectEnumSyntaxTrees(srcPaths, parsedFilePaths).ToList()
             : [];
 
+        // A file containing only a global using will disappear from both declaration lists.
+        // External enum context is not part of the supplied model files.
+        var globalAliases = trees.SelectMany(tree => tree.GetCompilationUnitRoot().Usings)
+            .Where(directive => directive.GlobalKeyword.IsKind(SyntaxKind.GlobalKeyword) && directive.Alias != null)
+            .ToArray();
         var modelSyntaxes = trees
             .Where(x => x.HasCompilationUnitRoot)
             .SelectMany(x => x.GetCompilationUnitRoot().DescendantNodes().OfType<TypeDeclarationSyntax>()
@@ -128,6 +133,7 @@ public class MetadataFromFileFactory
         {
             RemoveInterfacePrefix = options.RemoveInterfacePrefix,
             FileEncoding = options.FileEncoding,
+            ValidateFileProperty = property => CheckAliases(property, globalAliases),
             AllowMissingTableModels = true
         }, Log);
 
@@ -143,6 +149,47 @@ public class MetadataFromFileFactory
         return models;
         //return ReadSyntaxTrees(modelSyntaxes);
     });
+
+    private static IDLOptionFailure? CheckAliases(PropertyDeclarationSyntax property, UsingDirectiveSyntax[] globalAliases)
+    {
+        var aliases = property.Ancestors().SelectMany(scope => scope switch
+        {
+            BaseNamespaceDeclarationSyntax ns => ns.Usings.AsEnumerable(),
+            CompilationUnitSyntax unit => unit.Usings.AsEnumerable(),
+            _ => Enumerable.Empty<UsingDirectiveSyntax>()
+        }).Where(directive => directive.Alias != null).Concat(globalAliases).ToArray();
+        if (aliases.Length == 0)
+            return null;
+
+        return Check(property.Type) ?? Check(SyntaxParser.GetDefaultValueExpression(property));
+
+        IDLOptionFailure? Check(SyntaxNode? syntax)
+        {
+            if (syntax == null)
+                return null;
+
+            foreach (var identifier in syntax.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>())
+            {
+                // In Namespace.Type and Type.Member only the left side can be an alias.
+                if (identifier.Parent is QualifiedNameSyntax qualified && qualified.Right == identifier ||
+                    identifier.Parent is AliasQualifiedNameSyntax aliasName && aliasName.Name == identifier ||
+                    identifier.Parent is MemberAccessExpressionSyntax access && access.Name == identifier)
+                    continue;
+
+                var name = identifier.Identifier.ValueText;
+                var alias = aliases.FirstOrDefault(directive => directive.Alias!.Name.Identifier.ValueText == name);
+                if (alias == null)
+                    continue;
+
+                var owner = property.FirstAncestorOrSelf<TypeDeclarationSyntax>()!.Identifier.ValueText;
+                var direct = ResolvedPropertyAliases.Expand(syntax.ToString(), syntax, identifier, alias.NamespaceOrType.ToString());
+                return SyntaxParser.FailProperty(syntax, DLFailureType.InvalidModel,
+                    $"Property '{owner}.{property.Identifier.ValueText}' uses alias '{name}'. " +
+                    $"The file-based model reader cannot resolve C# aliases. Use '{direct}' directly and regenerate.");
+            }
+            return null;
+        }
+    }
 
     private IEnumerable<SyntaxTree> ReadExternalProjectEnumSyntaxTrees(
         IEnumerable<string> srcPaths,

@@ -90,6 +90,14 @@ Use `--all` or `--recursive` only when you actually want batch regeneration acro
 
 After regeneration, use [Schema Validation and Diff](Schema%20Validation%20and%20Diff.md) when you need to prove the generated model still matches the live database or produce a reviewable additive SQL suggestion script.
 
+### Aliases during regeneration
+
+The 0.10 [source generator](internals/Source%20Generator.md#source-aliases-in-010) resolves C# aliases at build time. The CLI reads source files without loading your project's compilation. Use direct type names in mapped properties and default expressions you want to regenerate.
+
+For example, given `using S = MyApp.AccountStatus;`, write `[Default(AccountStatus.Active)]` with `AccountStatus` in scope. Even if the property type is already `AccountStatus`, a default written as `[Default(S.Active)]` depends on the alias.
+
+If the reader finds an in-scope alias in a property type or default, it reports the model, property and source span and stops before replacing files. This includes global aliases declared in a separate file under `ModelDirectory`. The reader cannot distinguish an alias declared outside the supplied files from an ordinary custom type.
+
 ## Enum Preservation
 
 MySQL and MariaDB `ENUM` columns can generate C# enum declarations. Regeneration handles the common source-preservation cases:

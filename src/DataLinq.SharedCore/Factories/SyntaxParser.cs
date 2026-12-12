@@ -18,6 +18,8 @@ public class SyntaxParser
 {
     private readonly ImmutableArray<TypeDeclarationSyntax> modelSyntaxes;
     private readonly ImmutableArray<EnumDeclarationSyntax> enumSyntaxes;
+    internal Func<PropertyDeclarationSyntax, IDLOptionFailure?>? ValidateFileProperty { get; set; }
+    internal IReadOnlyDictionary<PropertyDeclarationSyntax, ResolvedPropertyAliases>? PropertyAliases { get; set; }
     public Func<AttributeSyntax, TypeAttribute?>? TypeAttributeResolver { get; set; }
 
     public static bool IsModelInterface(string interfaceName) =>
@@ -501,7 +503,8 @@ public class SyntaxParser
         return syntaxTree.GetRoot()
             .DescendantNodes()
             .OfType<UsingDirectiveSyntax>()
-            .Select(uds => uds?.Name?.ToString())
+            .Where(uds => uds.Alias == null)
+            .Select(uds => uds.Name?.ToString())
             .Where(x => !string.IsNullOrEmpty(x))
             .Distinct()
             .OrderBy(ns => ns!.StartsWith("System"))
@@ -1223,7 +1226,7 @@ public class SyntaxParser
         return FailAttribute(attributeSyntax, DLFailureType.NotImplemented, $"Attribute '{name}' not implemented");
     }
 
-    private static bool IsModelPropertyAttribute(AttributeSyntax attributeSyntax)
+    internal static bool IsModelPropertyAttribute(AttributeSyntax attributeSyntax)
     {
         var name = GetUnqualifiedAttributeName(attributeSyntax.Name);
         return name == "Column" || name == "Relation";
@@ -1675,21 +1678,25 @@ public class SyntaxParser
         return true;
     }
 
-    private static bool ParseCsNullable(
+    private ResolvedPropertyAliases GetAliases(PropertyDeclarationSyntax property) =>
+        PropertyAliases != null && PropertyAliases.TryGetValue(property, out var aliases) ? aliases : default;
+
+    private bool ParseCsNullable(
         PropertyDeclarationSyntax propSyntax,
         CsTypeDeclaration csType,
         IEnumerable<Attribute> attributes)
     {
-        if (propSyntax.Type is NullableTypeSyntax)
+        var aliases = GetAliases(propSyntax);
+        if (propSyntax.Type is NullableTypeSyntax || aliases.IsNullable)
             return true;
 
-        if (!attributes.Any(attribute => attribute is NullableAttribute) ||
-            !CanRepresentNullWithoutNullableAnnotation(csType))
-        {
+        if (!attributes.Any(attribute => attribute is NullableAttribute))
             return false;
-        }
 
-        return NullableAnnotationsAreDisabledAt(propSyntax);
+        var isReferenceType = aliases.Type.HasValue
+            ? aliases.IsReferenceType
+            : CanRepresentNullWithoutNullableAnnotation(csType);
+        return isReferenceType && NullableAnnotationsAreDisabledAt(propSyntax);
     }
 
     private static bool CanRepresentNullWithoutNullableAnnotation(CsTypeDeclaration csType)
@@ -1715,10 +1722,16 @@ public class SyntaxParser
         return annotationsDisabled;
     }
 
-    private static Option<CsTypeDeclaration, IDLOptionFailure> ParsePropertyCsType(
+    private Option<CsTypeDeclaration, IDLOptionFailure> ParsePropertyCsType(
         PropertyDeclarationSyntax propSyntax,
         bool preserveSourceTypeName)
     {
+        if (ValidateFileProperty?.Invoke(propSyntax) is { } failure)
+            return failure;
+
+        if (GetAliases(propSyntax).Type is { } resolved)
+            return resolved;
+
         try
         {
             return preserveSourceTypeName
@@ -1776,14 +1789,35 @@ public class SyntaxParser
             .Any(e => string.Equals(CsTypeDeclarationSyntax.GetNamespace(e), enumNamespace, StringComparison.Ordinal));
     }
 
-    private EnumDeclarationSyntax? FindEnumDeclaration(string enumName, SyntaxNode source)
+    private EnumDeclarationSyntax? FindEnumDeclaration(string enumName, PropertyDeclarationSyntax source)
     {
         var allEnums = modelSyntaxes
             .SelectMany(x => x.DescendantNodesAndSelf().OfType<EnumDeclarationSyntax>())
             .Concat(enumSyntaxes);
 
+        var aliases = GetAliases(source);
+        if (aliases.Type is { } type)
+        {
+            if (type.ModelCsType != ModelCsType.Enum)
+                return null;
+
+            return allEnums.FirstOrDefault(e => e.Identifier.ValueText == enumName &&
+                GetQualifiedEnumName(e) == aliases.DeclarationName);
+        }
+
         return allEnums.FirstOrDefault(e => e.Identifier.ValueText == enumName && IsDeclaredInSameSyntaxTree(source, e))
             ?? allEnums.FirstOrDefault(e => e.Identifier.ValueText == enumName);
+    }
+
+    private static string GetQualifiedEnumName(EnumDeclarationSyntax declaration)
+    {
+        var containers = declaration.Ancestors().Reverse().Select(ancestor => ancestor switch
+        {
+            BaseNamespaceDeclarationSyntax ns => ns.Name.ToString(),
+            TypeDeclarationSyntax type => type.Identifier.Text,
+            _ => null
+        });
+        return "global::" + string.Join(".", containers.Where(name => name != null).Append(declaration.Identifier.Text));
     }
 
     private static CsTypeDeclaration CreateEnumCsTypeDeclaration(
@@ -1791,14 +1825,16 @@ public class SyntaxParser
         EnumDeclarationSyntax enumDeclaration) =>
         new(csType.Name, CsTypeDeclarationSyntax.GetNamespace(enumDeclaration), ModelCsType.Enum);
 
-    private static SourceTextSpan? GetDefaultValueExpressionSourceSpan(PropertyDeclarationSyntax propSyntax)
-    {
-        var defaultExpression = propSyntax.AttributeLists
+    internal static ExpressionSyntax? GetDefaultValueExpression(PropertyDeclarationSyntax propSyntax) =>
+        propSyntax.AttributeLists
             .SelectMany(attrList => attrList.Attributes)
             .Where(attr => GetUnqualifiedAttributeName(attr.Name) == "Default")
-            .Select(attr => attr.ArgumentList?.Arguments.SingleOrDefault()?.Expression)
+            .Select(attr => attr.ArgumentList?.Arguments.FirstOrDefault()?.Expression)
             .FirstOrDefault(expr => expr != null);
 
+    private static SourceTextSpan? GetDefaultValueExpressionSourceSpan(PropertyDeclarationSyntax propSyntax)
+    {
+        var defaultExpression = GetDefaultValueExpression(propSyntax);
         if (defaultExpression == null)
             return null;
 
@@ -1876,7 +1912,7 @@ public class SyntaxParser
         return false;
     }
 
-    private static IDLOptionFailure FailProperty(SyntaxNode syntaxNode, DLFailureType type, string message)
+    internal static IDLOptionFailure FailProperty(SyntaxNode syntaxNode, DLFailureType type, string message)
         => TryGetSourceLocation(syntaxNode, out var sourceLocation)
             ? DLOptionFailure.Fail(type, message, sourceLocation)
             : DLOptionFailure.Fail(type, message);

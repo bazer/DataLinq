@@ -141,9 +141,60 @@ public sealed class IncrementalGeneratorScaleTests : GeneratorTestBase
 
         var fixedModel = Parse(text.Replace("System.String", "System.Int32"), "Db1.cs");
         compilation = compilation.ReplaceSyntaxTree(moved, fixedModel);
-        driver = driver.RunGenerators(compilation);
+        driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
+        SourceAliasGeneratorTests.ThrowOnErrors(output, diagnostics);
         await Assert.That(driver.GetRunResult().Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)).IsFalse();
         await AssertEquivalentToFresh(driver, compilation);
+    }
+
+    [Test]
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task AliasTargetEditsRefreshOnlyTheAffectedDatabase(bool global, bool nullableOnly)
+    {
+        var model = SourceAliasGeneratorTests.Imports + SourceAliasGeneratorTests.Model("""
+            [Nullable, Column("value")] public abstract Field Value { get; }
+            [Nullable, Column("text")] public abstract string Text { get; }
+            [Nullable, Column("strict")] public abstract int Strict { get; }
+            [Nullable, Column("optional")] public abstract int? Optional { get; }
+            """);
+        SyntaxTree Alias(string target) => global
+            ? Parse($"global using Field = {target};", "Aliases.cs")
+            : Parse($"#nullable disable\nusing Field = {target};\n" + model, "Customer.cs");
+
+        var original = Alias(nullableOnly ? "System.Int32" : "System.String");
+        var changed = Alias(nullableOnly ? "System.Nullable<int>" : "System.Int32");
+        var compilation = CreateCompilation(original,
+            Parse(SourceAliasGeneratorTests.Imports + SourceAliasGeneratorTests.Database(), "CustomerDb.cs"),
+            CreateDatabaseTree(1));
+        if (global)
+            compilation = compilation.AddSyntaxTrees(Parse("#nullable disable\n" + model, "Customer.cs"));
+
+        var driver = CreateDriver();
+        var current = original;
+        foreach (var next in new[] { original, changed, original })
+        {
+            if (next != current)
+                compilation = compilation.ReplaceSyntaxTree(current, next);
+            driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
+            SourceAliasGeneratorTests.ThrowOnErrors(output, diagnostics);
+            var nullable = nullableOnly ? next == changed : next == original;
+            var expected = nullable ? (nullableOnly ? "int?" : "string") : "int";
+            await SourceAliasGeneratorTests.AssertGeneratedProperty(output, "Customer", "Value", expected, nullable);
+            await SourceAliasGeneratorTests.AssertGeneratedProperty(output, "Customer", "Text", "string", true);
+            await SourceAliasGeneratorTests.AssertGeneratedProperty(output, "Customer", "Strict", "int", false);
+            await SourceAliasGeneratorTests.AssertGeneratedProperty(output, "Customer", "Optional", "int?", true);
+            await AssertEquivalentToFresh(driver, compilation);
+            if (next != current)
+            {
+                var emissions = driver.GetRunResult().Results.Single().TrackedSteps[EmissionsStep]
+                    .SelectMany(step => step.Outputs).ToArray();
+                await Assert.That(emissions.Count(o => o.Reason == IncrementalStepRunReason.Cached)).IsEqualTo(1);
+                await Assert.That(emissions.Count(o => o.Reason == IncrementalStepRunReason.Modified)).IsEqualTo(1);
+            }
+            current = next;
+        }
     }
 
     private static async Task AssertEquivalentToFresh(GeneratorDriver incremental, Compilation compilation)

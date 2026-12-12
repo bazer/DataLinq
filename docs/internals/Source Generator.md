@@ -53,6 +53,14 @@ The generator collects:
 - attributes such as table names, column names, keys, defaults, comments, checks, cache settings, and relations
 - using directives and C# type information needed to emit valid generated code
 
+#### Source aliases in 0.10
+
+On a discovered model, Roslyn resolves file-local and global aliases in mapped column types, keys, reference navigations and closed collection types such as `IImmutableRelation<Child>`. Namespace aliases such as `Bcl.String` work too. Use the usual model interfaces for discovery. An alias does not add a new storage type or change the converter contract.
+
+The generator keeps the declaration type, runtime type and top-level nullability separate. With `using Text = System.String;` and `#nullable disable`, a property declared as `[Nullable, Column("name")] public abstract Text Name { get; }` has runtime type `string` and `CsNullable = true`. SQL `NULL` reads as C# `null`. In the same context, `[Nullable]` alone leaves an `int` strict. An alias for `System.Nullable<int>` permits null even without a visible `?`.
+
+Generated files use keywords or qualified type names and expand aliases in default initializers. A change to a global alias in another file invalidates the affected database's generated output, including changes that only affect nullability. For editable CLI models, see [aliases during regeneration](../model-generation.md#aliases-during-regeneration).
+
 ### 2. Metadata Construction
 
 Source metadata is converted into typed metadata drafts and then validated through `MetadataDefinitionFactory`.
