@@ -98,6 +98,8 @@ For example, given `using S = MyApp.AccountStatus;`, write `[Default(AccountStat
 
 If the reader finds an in-scope alias in a property type or default, it reports the model, property and source span and stops before replacing files. This includes global aliases declared in a separate file under `ModelDirectory`. The reader cannot distinguish an alias declared outside the supplied files from an ordinary custom type.
 
+When a diagnostic omits a replacement for a default, write the intended constant as a literal. For example, with `using I = System.Int32;`, use `[Default(1)]` for `[Default((I)1.9)]` and `[Default(2147483647)]` for `[Default(I.MaxValue)]`. The reader checks suggested casts against the C# constant because numeric conversions can round differently.
+
 ## Enum Preservation
 
 MySQL and MariaDB `ENUM` columns can generate C# enum declarations. Regeneration handles the common source-preservation cases:
@@ -105,6 +107,8 @@ MySQL and MariaDB `ENUM` columns can generate C# enum declarations. Regeneration
 - if the enum is not represented in source yet, generation can emit a C# enum declaration
 - if the enum declaration is already in the model file, regeneration keeps it
 - if the property references an enum declared elsewhere, regeneration keeps the property type and `[Enum(...)]` metadata without duplicating the enum declaration
+
+For a qualified type such as `MyApp.Account.Status?`, the reader checks that `Status` refers to the same enum before regenerating its declaration in the model file. If it cannot establish that match, it stops before overwriting the file.
 
 SQLite has no native enum metadata. Define enum semantics in C# when you need them.
 

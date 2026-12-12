@@ -139,6 +139,85 @@ public class ModelGeneratorModelDirectoryTests
 
     [Test]
     [NotInParallel]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task SuggestedEnumEditPreservesDeclarationAndValueOnOverwrite(bool nested)
+    {
+        using var fixture = ModelGeneratorFixture.Create(displayNameType: "INTEGER");
+        ThrowIfFailed(fixture.Generate(readExistingModels: false));
+        var account = Path.Combine(fixture.ModelDirectory, "Account.cs");
+        var target = nested ? "Account.Status" : "Status";
+        const string declaration = "public enum Status { Active = 7 }";
+        var source = $"using S = DataLinq.Tests.GeneratedModels.{target};\n" + File.ReadAllText(account)
+            .Replace("int? DisplayName { get; }", "S? DisplayName { get; }" + (nested ? "\n" + declaration : ""));
+        if (!nested)
+            source = InsertInNamespace(source, declaration);
+        File.WriteAllText(account, source);
+        File.WriteAllText(Path.Combine(fixture.ModelDirectory, "Other.cs"),
+            "namespace DataLinq.Tests.GeneratedModels; public class Other { public enum Status { Active = 99 } }");
+
+        await ApplySuggestion(fixture, account, "S?");
+        var result = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
+
+        ThrowIfFailed(result);
+        var regenerated = File.ReadAllText(account);
+        await Assert.That(regenerated).Contains("public enum Status");
+        await Assert.That(regenerated).Contains("Active = 7");
+        var property = result.Value.TableModels.Single().Model.ValueProperties["DisplayName"];
+        await Assert.That(property.EnumProperty!.Value.DeclaredInClass).IsEqualTo(nested);
+        await Assert.That(property.CsNullable).IsTrue();
+        AssertRegeneratedModelsCompile(fixture, result.Value);
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task UnresolvedQualifiedTypeCannotOverwriteALocalEnumOfTheSameName()
+    {
+        using var fixture = ModelGeneratorFixture.Create(displayNameType: "INTEGER");
+        ThrowIfFailed(fixture.Generate(readExistingModels: false));
+        var account = Path.Combine(fixture.ModelDirectory, "Account.cs");
+        var source = File.ReadAllText(account).Replace("int? DisplayName", "Other.Status? DisplayName");
+        File.WriteAllText(account, InsertInNamespace(source, "public enum Status { Active = 7 }"));
+        var before = Snapshot(fixture.ModelDirectory);
+
+        var result = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
+
+        await Assert.That(result.HasFailed).IsTrue();
+        await Assert.That(Snapshot(fixture.ModelDirectory)).IsEqualTo(before);
+        var issue = DataLinqDiagnosticIssue.FromFailure(result.Failure).Single();
+        await Assert.That(issue.Message).Contains("Other.Status");
+        await Assert.That(issue.Message).Contains("Account.DisplayName");
+    }
+
+    private static string InsertInNamespace(string source, string declaration) =>
+        source.Insert(source.IndexOf('{') + 1, $"\n{declaration}\n");
+
+    [Test]
+    [NotInParallel]
+    public async Task AmbiguousNullableAliasDoesNotSuggestFrameworkShorthand()
+    {
+        using var fixture = ModelGeneratorFixture.Create(displayNameType: "INTEGER");
+        ThrowIfFailed(fixture.Generate(readExistingModels: false));
+        var account = Path.Combine(fixture.ModelDirectory, "Account.cs");
+        var source = "using System;\nusing CustomTypes;\n" + File.ReadAllText(account).Replace("int? DisplayName", "Maybe DisplayName");
+        File.WriteAllText(account, InsertInNamespace(source, "using Maybe = Nullable<int>;"));
+        File.WriteAllText(Path.Combine(fixture.ModelDirectory, "CustomTypes.cs"),
+            "namespace CustomTypes; public struct Nullable<T> { }");
+        var before = Snapshot(fixture.ModelDirectory);
+
+        var result = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
+
+        await Assert.That(result.HasFailed).IsTrue();
+        await Assert.That(Snapshot(fixture.ModelDirectory)).IsEqualTo(before);
+        var issue = DataLinqDiagnosticIssue.FromFailure(result.Failure).Single();
+        await Assert.That(issue.Message).Contains("Write the property type without aliases");
+        await Assert.That(issue.Message).DoesNotContain("Use '");
+    }
+
+    [Test]
+    [NotInParallel]
+    [Arguments("(I)1.9")]
+    [Arguments("I.MaxValue")]
     [Arguments("(I)(1 + 1)")]
     [Arguments("nameof(I) == \"I\" ? 1 : 2")]
     public async Task UnsupportedDefaultExpressionsOmitTheAliasSuggestion(string expression)
@@ -149,9 +228,11 @@ public class ModelGeneratorModelDirectoryTests
         var source = "using I = System.Int32;\n" + File.ReadAllText(account)
             .Replace("[Column(\"display_name\")]", $"[Default({expression}), Column(\"display_name\")]");
         File.WriteAllText(account, source);
+        var before = Snapshot(fixture.ModelDirectory);
 
         var rejected = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
         await Assert.That(rejected.HasFailed).IsTrue();
+        await Assert.That(Snapshot(fixture.ModelDirectory)).IsEqualTo(before);
         var issue = DataLinqDiagnosticIssue.FromFailure(rejected.Failure).Single();
         await Assert.That(issue.Message).Contains("Write the default without aliases");
         await Assert.That(issue.Message).DoesNotContain("Use '");
@@ -159,30 +240,28 @@ public class ModelGeneratorModelDirectoryTests
 
     [Test]
     [NotInParallel]
-    [Arguments("using Maybe = System.Nullable<int>;", "Maybe", "int?")]
-    [Arguments("using Maybe = global::System.Nullable<System.Int32>;", "Maybe", "int?")]
-    [Arguments("using I = System.Int32;", "(I)1", "(int)1")]
-    [Arguments("using Bcl = System;", "(Bcl::Int32)1", "(int)1")]
-    public async Task SuggestedAliasEditRegeneratesCompilesAndExecutes(string import, string use, string expected)
+    [Arguments("using Maybe = System.Nullable<int>;", "Maybe", "int?", false)]
+    [Arguments("using Maybe = Nullable<int>;", "Maybe", "int?", true)]
+    [Arguments("using Maybe = global::System.Nullable<System.Int32>;", "Maybe", "int?", false)]
+    [Arguments("using I = System.Int32;", "(I)1", "(int)1", false)]
+    [Arguments("using Bcl = System;", "(Bcl::Int32)1", "(int)1", false)]
+    public async Task SuggestedAliasEditRegeneratesCompilesAndExecutes(string import, string use, string expected, bool insideNamespace)
     {
         using var fixture = ModelGeneratorFixture.Create(displayNameType: "INTEGER");
         ThrowIfFailed(fixture.Generate(readExistingModels: false));
         var account = Path.Combine(fixture.ModelDirectory, "Account.cs");
-        var source = import + Environment.NewLine + File.ReadAllText(account);
+        var source = File.ReadAllText(account);
+        source = insideNamespace
+            ? "using System;\n" + InsertInNamespace(source, import)
+            : import + Environment.NewLine + source;
         var isCast = use.StartsWith('(');
         source = isCast
             ? source.Replace("[Column(\"display_name\")]", $"[Default({use}), Column(\"display_name\")]")
             : source.Replace("int? DisplayName", $"{use} DisplayName");
         File.WriteAllText(account, source);
 
-        var rejected = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
-        await Assert.That(rejected.HasFailed).IsTrue();
-        var issue = DataLinqDiagnosticIssue.FromFailure(rejected.Failure).Single();
-        var span = issue.SourceLocation!.Value.Span!.Value;
-        await Assert.That(source.Substring(span.Start, span.Length)).IsEqualTo(use);
-        var suggestion = issue.Message.Split("Use '").Last().Split("' directly").First();
+        var suggestion = await ApplySuggestion(fixture, account, use);
         await Assert.That(suggestion).IsEqualTo(expected);
-        File.WriteAllText(account, source.Remove(span.Start, span.Length).Insert(span.Start, suggestion));
 
         // Read the edited model before regeneration takes primitive defaults from the database.
         var edited = new MetadataFromFileFactory(new MetadataFromFileFactoryOptions())
@@ -202,6 +281,20 @@ public class ModelGeneratorModelDirectoryTests
         var result = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
         ThrowIfFailed(result);
         AssertRegeneratedModelsCompile(fixture, result.Value);
+    }
+
+    private static async Task<string> ApplySuggestion(ModelGeneratorFixture fixture, string account, string use)
+    {
+        var source = File.ReadAllText(account);
+        var rejected = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
+        await Assert.That(rejected.HasFailed).IsTrue();
+        var issue = DataLinqDiagnosticIssue.FromFailure(rejected.Failure).Single();
+        var span = issue.SourceLocation!.Value.Span!.Value;
+        await Assert.That(source.Substring(span.Start, span.Length)).IsEqualTo(use);
+        await Assert.That(issue.Message).Contains("Use '");
+        var suggestion = issue.Message.Split("Use '").Last().Split("' directly").First();
+        File.WriteAllText(account, source.Remove(span.Start, span.Length).Insert(span.Start, suggestion));
+        return suggestion;
     }
 
     [Test]

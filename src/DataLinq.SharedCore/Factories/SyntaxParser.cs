@@ -14,11 +14,14 @@ using ThrowAway.Extensions;
 
 namespace DataLinq.Core.Factories;
 
+internal delegate Option<CsTypeDeclaration, IDLOptionFailure> FilePropertyResolver(
+    PropertyDeclarationSyntax property, CsTypeDeclaration type);
+
 public class SyntaxParser
 {
     private readonly ImmutableArray<TypeDeclarationSyntax> modelSyntaxes;
     private readonly ImmutableArray<EnumDeclarationSyntax> enumSyntaxes;
-    internal Func<PropertyDeclarationSyntax, IDLOptionFailure?>? ValidateFileProperty { get; set; }
+    internal FilePropertyResolver? ResolveFileProperty { get; set; }
     internal IReadOnlyDictionary<PropertyDeclarationSyntax, ResolvedPropertyAliases>? PropertyAliases { get; set; }
     public Func<AttributeSyntax, TypeAttribute?>? TypeAttributeResolver { get; set; }
 
@@ -1729,17 +1732,15 @@ public class SyntaxParser
         PropertyDeclarationSyntax propSyntax,
         bool preserveSourceTypeName)
     {
-        if (ValidateFileProperty?.Invoke(propSyntax) is { } failure)
-            return failure;
-
         if (GetAliases(propSyntax).Type is { } resolved)
             return resolved;
 
         try
         {
-            return preserveSourceTypeName
+            var type = preserveSourceTypeName
                 ? CsTypeDeclarationSyntax.CreatePreservingSourceType(propSyntax)
                 : CsTypeDeclarationSyntax.Create(propSyntax);
+            return ResolveFileProperty != null ? ResolveFileProperty(propSyntax, type) : type;
         }
         catch (NotImplementedException exception)
         {
@@ -1787,7 +1788,7 @@ public class SyntaxParser
     private bool HasExternalTopLevelEnumDeclaration(string enumName, string enumNamespace, SyntaxNode source)
     {
         return enumSyntaxes
-            .Where(e => e.Identifier.ValueText == enumName)
+            .Where(e => e.Parent is not TypeDeclarationSyntax && e.Identifier.ValueText == enumName)
             .Where(e => !IsDeclaredInSameSyntaxTree(source, e))
             .Any(e => string.Equals(CsTypeDeclarationSyntax.GetNamespace(e), enumNamespace, StringComparison.Ordinal));
     }
