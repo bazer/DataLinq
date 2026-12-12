@@ -105,7 +105,7 @@ When a diagnostic omits a replacement for a default, write the intended constant
 MySQL and MariaDB `ENUM` columns can generate C# enum declarations. Regeneration handles the common source-preservation cases:
 
 - if the enum is not represented in source yet, generation can emit a C# enum declaration
-- if the enum declaration is already in the model file, regeneration keeps it
+- if an enum is declared in the model file, regeneration keeps one declaration in its original scope, even when several properties share it
 - if the property references an enum declared elsewhere, regeneration keeps the property type and `[Enum(...)]` metadata without duplicating the enum declaration
 
 For a qualified type such as `MyApp.Account.Status?`, the reader checks that `Status` refers to the same enum before regenerating its declaration in the model file. If it cannot establish that match, it stops before overwriting the file.

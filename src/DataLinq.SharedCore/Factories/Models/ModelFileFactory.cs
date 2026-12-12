@@ -149,7 +149,7 @@ public class ModelFileFactory
         var valueProps = OrderValueProperties(model, options.ModelLayout);
         var relationProps = OrderRelationProperties(model);
 
-        foreach (var row in valueProps.Where(x => x.EnumProperty != null && x.EnumProperty.Value.DeclaredInModelFile && !x.EnumProperty.Value.DeclaredInClass).SelectMany(x => WriteEnum(options, x)))
+        foreach (var row in WriteEnums(valueProps, declaredInClass: false))
             yield return row;
 
         if (model.ModelInstanceInterface != null)
@@ -284,7 +284,7 @@ public class ModelFileFactory
 
         yield return namespaceTab + "{";
 
-        foreach (var row in valueProps.Where(x => x.EnumProperty != null && x.EnumProperty.Value.DeclaredInModelFile && x.EnumProperty.Value.DeclaredInClass).SelectMany(x => WriteEnum(options, x)))
+        foreach (var row in WriteEnums(valueProps, declaredInClass: true))
             yield return tab + row;
 
         var unwrittenRelations = new HashSet<RelationProperty>(relationProps);
@@ -617,17 +617,24 @@ public class ModelFileFactory
         }
     }
 
-    private IEnumerable<string> WriteEnum(ModelFileFactoryOptions options, ValueProperty property)
+    private IEnumerable<string> WriteEnums(IEnumerable<ValueProperty> properties, bool declaredInClass)
     {
-        yield return $"{namespaceTab}public enum {property.CsType.Name}";
-        yield return namespaceTab + "{";
-        //yield return $"{tab}{tab}Empty,";
+        var written = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var property in properties)
+        {
+            if (property.EnumProperty is not { DeclaredInModelFile: true } definition ||
+                definition.DeclaredInClass != declaredInClass ||
+                !written.Add(property.CsType.Name))
+                continue;
 
-        foreach (var val in property.EnumProperty!.Value.CsValuesOrDbValues)
-            yield return $"{namespaceTab}{tab}{val.name} = {val.value},";
+            yield return $"{namespaceTab}public enum {property.CsType.Name}";
+            yield return namespaceTab + "{";
+            foreach (var val in definition.CsValuesOrDbValues)
+                yield return $"{namespaceTab}{tab}{val.name} = {val.value},";
 
-        yield return namespaceTab + "}";
-        yield return "";
+            yield return namespaceTab + "}";
+            yield return "";
+        }
     }
 
     private IEnumerable<string> FileHeader(string namespaceName, bool useFileScopedNamespaces, IEnumerable<string> usings)

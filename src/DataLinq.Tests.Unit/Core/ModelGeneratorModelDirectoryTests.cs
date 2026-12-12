@@ -11,6 +11,7 @@ using DataLinq.SQLite;
 using DataLinq.Tools;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.Data.Sqlite;
 using ThrowAway;
 using ThrowAway.Extensions;
@@ -167,6 +168,56 @@ public class ModelGeneratorModelDirectoryTests
         await Assert.That(property.EnumProperty!.Value.DeclaredInClass).IsEqualTo(nested);
         await Assert.That(property.CsNullable).IsTrue();
         AssertRegeneratedModelsCompile(fixture, result.Value);
+    }
+
+    [Test]
+    [NotInParallel]
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task OverwriteDeclaresSharedEnumOnceAndKeepsBothColumnMappings(bool nested, bool useAlias)
+    {
+        using var fixture = ModelGeneratorFixture.CreateWithColumns("current_state INTEGER, previous_state INTEGER");
+        ThrowIfFailed(fixture.Generate(readExistingModels: false));
+        var account = Path.Combine(fixture.ModelDirectory, "Account.cs");
+        var target = nested ? "DataLinq.Tests.GeneratedModels.Account.Status" : "DataLinq.Tests.GeneratedModels.Status";
+        var previousType = useAlias ? "S" : target;
+        const string declaration = "public enum Status { Active = 7 }";
+        var source = File.ReadAllText(account)
+            .Replace("int? CurrentState { get; }", "Status? CurrentState { get; }" + (nested ? "\n" + declaration : ""))
+            .Replace("int? PreviousState", $"{previousType}? PreviousState");
+        if (!nested)
+            source = InsertInNamespace(source, declaration);
+        if (useAlias)
+            source = $"using S = {target};\n" + source;
+        File.WriteAllText(account, source);
+        if (useAlias)
+            await ApplySuggestion(fixture, account, "S?");
+
+        var result = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
+
+        ThrowIfFailed(result);
+        AssertRegeneratedModelsCompile(fixture, result.Value);
+        var regenerated = CSharpSyntaxTree.ParseText(File.ReadAllText(account)).GetRoot();
+        var status = regenerated.DescendantNodes().OfType<EnumDeclarationSyntax>().Single();
+        await Assert.That(status.Identifier.ValueText).IsEqualTo("Status");
+        await Assert.That(status.Parent is ClassDeclarationSyntax).IsEqualTo(nested);
+        await Assert.That(status.Members.Single().ToString()).IsEqualTo("Active = 7");
+
+        var reread = new MetadataFromFileFactory(new MetadataFromFileFactoryOptions())
+            .ReadFiles("AppDb", [fixture.ModelDirectory]).ValueOrException().Single();
+        var properties = reread.TableModels.Single().Model.ValueProperties;
+        foreach (var name in new[] { "CurrentState", "PreviousState" })
+        {
+            var property = properties[name];
+            await Assert.That(property.CsType.Name).IsEqualTo("Status");
+            await Assert.That(property.CsNullable).IsTrue();
+            var metadata = property.EnumProperty!.Value;
+            await Assert.That(metadata.DeclaredInModelFile).IsTrue();
+            await Assert.That(metadata.DeclaredInClass).IsEqualTo(nested);
+            await Assert.That(metadata.CsEnumValues.Single()).IsEqualTo(("Active", 7));
+        }
     }
 
     [Test]
@@ -429,7 +480,10 @@ public class ModelGeneratorModelDirectoryTests
         public string BasePath { get; }
         public string ModelDirectory { get; }
 
-        public static ModelGeneratorFixture Create(string displayNameType = "TEXT NOT NULL")
+        public static ModelGeneratorFixture Create(string displayNameType = "TEXT NOT NULL") =>
+            CreateWithColumns($"\"display_name\" {displayNameType}");
+
+        public static ModelGeneratorFixture CreateWithColumns(string columns)
         {
             SQLiteProvider.RegisterProvider();
 
@@ -444,7 +498,7 @@ public class ModelGeneratorModelDirectoryTests
                 $"""
                 CREATE TABLE "account" (
                     "id" INTEGER PRIMARY KEY AUTOINCREMENT,
-                    "display_name" {displayNameType}
+                    {columns}
                 );
                 """;
             command.ExecuteNonQuery();
