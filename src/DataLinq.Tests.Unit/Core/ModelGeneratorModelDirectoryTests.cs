@@ -91,6 +91,7 @@ public class ModelGeneratorModelDirectoryTests
 
     [Test]
     [NotInParallel]
+    [Arguments("using S = System.String;", "nameof(S)", "S", "\"S\"")]
     [Arguments("using Text = System.String;", "Text", "Text", "System.String")]
     [Arguments("using Bcl = System;", "Bcl.String", "Bcl", "System.String")]
     [Arguments("using Bcl = System;", "Bcl::String", "Bcl", "System.String")]
@@ -109,9 +110,12 @@ public class ModelGeneratorModelDirectoryTests
         else
             source = import + Environment.NewLine + source;
 
-        source = use == "S.Active"
-            ? AddEnumDefault(fixture, source, use)
-            : source.Replace("string DisplayName", $"{use} DisplayName");
+        source = use switch
+        {
+            "S.Active" => AddEnumDefault(fixture, source, use),
+            "nameof(S)" => source.Replace("[Column(\"display_name\")]", $"[Default({use}), Column(\"display_name\")]"),
+            _ => source.Replace("string DisplayName", $"{use} DisplayName")
+        };
         File.WriteAllText(account, source);
         var before = Snapshot(fixture.ModelDirectory);
 
@@ -129,6 +133,33 @@ public class ModelGeneratorModelDirectoryTests
         var span = location.Span!.Value;
         await Assert.That(source.Substring(span.Start, span.Length)).IsEqualTo(use);
         await Assert.That(span.Start).IsEqualTo(source.LastIndexOf(use, StringComparison.Ordinal));
+    }
+
+    [Test]
+    [NotInParallel]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task NestedEnumShadowsFileAliasInPropertyAndDefault(bool separateFile)
+    {
+        using var fixture = ModelGeneratorFixture.Create();
+        ThrowIfFailed(fixture.Generate(readExistingModels: false));
+        var account = Path.Combine(fixture.ModelDirectory, "Account.cs");
+        const string nested = "public enum Status { Active = 1 }";
+        var source = File.ReadAllText(account)
+            .Replace("string DisplayName { get; }", "Status State { get; }" + (separateFile ? "" : "\n" + nested))
+            .Replace("[Column(\"display_name\")]", "[Default(Status.Active), Column(\"display_name\")]");
+        File.WriteAllText(account, "using Status = System.Int32;\n" + source);
+        if (separateFile)
+            File.WriteAllText(Path.Combine(fixture.ModelDirectory, "Account.Status.cs"),
+                $"namespace DataLinq.Tests.GeneratedModels; public partial class Account {{ {nested} }}");
+
+        var result = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
+
+        ThrowIfFailed(result);
+        var regenerated = File.ReadAllText(account);
+        await Assert.That(regenerated.Contains("enum Status", StringComparison.Ordinal)).IsEqualTo(!separateFile);
+        await Assert.That(regenerated).Contains("Status State");
+        await Assert.That(regenerated).Contains("Default(Status.Active)");
     }
 
     [Test]

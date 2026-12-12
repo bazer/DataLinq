@@ -103,6 +103,7 @@ public sealed class SourceAliasGeneratorTests : GeneratorTestBase
         await Assert.That(code).Contains("this.Other = global::AliasTests.AccountStatus.Active;");
         await Assert.That(code).Contains("this.Direct = AccountStatus.Active;");
         await Assert.That(code).Contains("this.AliasName = \"S\";");
+        await Assert.That(code).Contains("new global::DataLinq.Attributes.DefaultAttribute(\"S\", \"nameof(S)\")");
     }
 
     [Test]
@@ -122,6 +123,36 @@ public sealed class SourceAliasGeneratorTests : GeneratorTestBase
             """);
         await AssertGeneratedProperty(compilation, "Customer", "State", "Domain.Account.Status", false);
         await AssertGeneratedProperty(compilation, "Customer", "Values", "string?[]", false);
+    }
+
+    [Test]
+    public async Task NavigationsBindAcrossNamespacesWithOnlyAliasImports()
+    {
+        var db = "using Accounts; using Sales;\n" + Imports + Database("public DbRead<Order> Orders { get; } = new(source);");
+        var customer = """
+            using AliasTests;
+            using Children = DataLinq.Instances.IImmutableRelation<Sales.Order>;
+
+            """ + Imports.Replace("namespace AliasTests;", "namespace Accounts;") + Model("""
+            [Relation("orders", "customer_id", "FK_customer")] public abstract Children Orders { get; }
+            """);
+        var order = """
+            using AliasTests;
+            using Parent = Accounts.Customer;
+
+            """ + Imports.Replace("namespace AliasTests;", "namespace Sales;") + Model("""
+            [Nullable, Column("customer_id"), ForeignKey("customers", "id", "FK_customer")]
+            public abstract int? CustomerId { get; }
+            [Relation("customers", "id", "FK_customer")] public abstract Parent? Customer { get; }
+            """, "Order");
+
+        var compilation = Compile(db, customer, order);
+        var orders = compilation.GetTypeByMetadataName("Accounts.ImmutableCustomer")!.GetMembers("Orders")
+            .OfType<IPropertySymbol>().Single();
+        await Assert.That(orders.Type.ToDisplayString()).IsEqualTo("DataLinq.Instances.IImmutableRelation<Sales.Order>");
+        var reference = compilation.GetTypeByMetadataName("Sales.ImmutableOrder")!.GetMembers("CustomerAsync")
+            .OfType<IMethodSymbol>().Single();
+        await Assert.That(reference.ReturnType.ToDisplayString()).IsEqualTo("System.Threading.Tasks.ValueTask<Accounts.Customer?>");
     }
 
     private Compilation Compile(params string[] sources)

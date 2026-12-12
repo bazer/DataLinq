@@ -117,6 +117,9 @@ public class MetadataFromFileFactory
         var globalAliases = trees.SelectMany(tree => tree.GetCompilationUnitRoot().Usings)
             .Where(directive => directive.GlobalKeyword.IsKind(SyntaxKind.GlobalKeyword) && directive.Alias != null)
             .ToArray();
+        // Only consult declarations when a name actually matches an alias. No
+        // project, assembly references or external enum context are loaded here.
+        var declarations = new Lazy<CSharpCompilation>(() => CSharpCompilation.Create("ModelFiles", trees));
         var modelSyntaxes = trees
             .Where(x => x.HasCompilationUnitRoot)
             .SelectMany(x => x.GetCompilationUnitRoot().DescendantNodes().OfType<TypeDeclarationSyntax>()
@@ -133,7 +136,7 @@ public class MetadataFromFileFactory
         {
             RemoveInterfacePrefix = options.RemoveInterfacePrefix,
             FileEncoding = options.FileEncoding,
-            ValidateFileProperty = property => CheckAliases(property, globalAliases),
+            ValidateFileProperty = property => CheckAliases(property, globalAliases, declarations),
             AllowMissingTableModels = true
         }, Log);
 
@@ -150,7 +153,8 @@ public class MetadataFromFileFactory
         //return ReadSyntaxTrees(modelSyntaxes);
     });
 
-    private static IDLOptionFailure? CheckAliases(PropertyDeclarationSyntax property, UsingDirectiveSyntax[] globalAliases)
+    private static IDLOptionFailure? CheckAliases(PropertyDeclarationSyntax property,
+        UsingDirectiveSyntax[] globalAliases, Lazy<CSharpCompilation> declarations)
     {
         var aliases = property.Ancestors().SelectMany(scope => scope switch
         {
@@ -181,14 +185,32 @@ public class MetadataFromFileFactory
                 if (alias == null)
                     continue;
 
+                // A nested type or another nearer declaration can hide an import.
+                // Keep the diagnostic for unbound targets outside the scanned files.
+                var model = declarations.Value.GetSemanticModel(property.SyntaxTree);
+                if (model.GetAliasInfo(identifier) == null &&
+                    model.GetSymbolInfo(identifier).Symbol?.Locations.Any(location => location.IsInSource) == true)
+                    continue;
+
                 var owner = property.FirstAncestorOrSelf<TypeDeclarationSyntax>()!.Identifier.ValueText;
-                var direct = ResolvedPropertyAliases.Expand(syntax.ToString(), syntax, identifier, alias.NamespaceOrType.ToString());
+                var direct = DirectSpelling(syntax, identifier, alias);
+                var guidance = direct == null ? "Write the default without aliases" : $"Use '{direct}' directly";
                 return SyntaxParser.FailProperty(syntax, DLFailureType.InvalidModel,
                     $"Property '{owner}.{property.Identifier.ValueText}' uses alias '{name}'. " +
-                    $"The file-based model reader cannot resolve C# aliases. Use '{direct}' directly and regenerate.");
+                    $"The file-based model reader cannot resolve C# aliases. {guidance} and regenerate.");
             }
             return null;
         }
+    }
+
+    private static string? DirectSpelling(SyntaxNode syntax, IdentifierNameSyntax identifier, UsingDirectiveSyntax alias)
+    {
+        // nameof(S) names the alias itself. Substituting its target changes the value.
+        if (identifier.Parent is ArgumentSyntax { Parent.Parent: InvocationExpressionSyntax invocation } &&
+            invocation.Expression is IdentifierNameSyntax { Identifier.Text: "nameof" })
+            return syntax == invocation ? SymbolDisplay.FormatLiteral(identifier.Identifier.ValueText, quote: true) : null;
+
+        return ResolvedPropertyAliases.Expand(syntax.ToString(), syntax, identifier, alias.NamespaceOrType.ToString());
     }
 
     private IEnumerable<SyntaxTree> ReadExternalProjectEnumSyntaxTrees(

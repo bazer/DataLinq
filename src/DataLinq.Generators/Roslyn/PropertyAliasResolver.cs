@@ -28,13 +28,13 @@ internal static class PropertyAliasResolver
             if (!property.AttributeLists.SelectMany(list => list.Attributes).Any(SyntaxParser.IsModelPropertyAttribute))
                 continue;
 
-            var defaultExpression = ExpandDefaultAliases(property, semanticModel, cancellationToken);
+            var (defaultExpression, defaultValue) = ResolveDefault(property, semanticModel, cancellationToken);
             if (!property.Type.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>()
                     .Any(id => GetAlias(id, semanticModel, cancellationToken) != null) ||
                 semanticModel.GetDeclaredSymbol(property, cancellationToken)?.Type is not { TypeKind: not TypeKind.Error } type)
             {
                 if (defaultExpression != null)
-                    result.Add(property, new(null, null, false, false, defaultExpression));
+                    result.Add(property, new(null, null, false, false, defaultExpression, defaultValue));
                 continue;
             }
 
@@ -50,7 +50,7 @@ internal static class PropertyAliasResolver
             var declaration = type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(DeclarationFormat);
             var modelType = new CsTypeDeclaration(type.ToDisplayString(ModelFormat),
                 type.ContainingNamespace?.ToDisplayString() ?? string.Empty, SourceModelSyntaxResolver.GetModelCsType(type));
-            result.Add(property, new(modelType, declaration, nullable, type.IsReferenceType, defaultExpression));
+            result.Add(property, new(modelType, declaration, nullable, type.IsReferenceType, defaultExpression, defaultValue));
         }
         return result;
     }
@@ -76,27 +76,33 @@ internal static class PropertyAliasResolver
     private static IAliasSymbol? GetAlias(IdentifierNameSyntax id, SemanticModel model, CancellationToken token) =>
         id.Identifier.IsKind(SyntaxKind.GlobalKeyword) ? null : model.GetAliasInfo(id, token);
 
-    private static string? ExpandDefaultAliases(PropertyDeclarationSyntax property, SemanticModel model, CancellationToken token)
+    private static (string? Expression, object? Value) ResolveDefault(
+        PropertyDeclarationSyntax property, SemanticModel model, CancellationToken token)
     {
         var expression = SyntaxParser.GetDefaultValueExpression(property);
         if (expression == null)
-            return null;
+            return default;
 
+        object? constant = null;
         string? expanded = null;
         foreach (var id in expression.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Reverse())
         {
             if (GetAlias(id, model, token) is not { Target: var target })
                 continue;
 
-            // nameof(Alias) evaluates to the alias identifier. Expanding it first
-            // would silently change a string default to the target type's name.
-            if (model.GetConstantValue(expression, token) is { HasValue: true, Value: string value })
-                return SymbolDisplay.FormatLiteral(value, quote: true);
+            // SQL needs the value of the original expression. In particular,
+            // expanding nameof(Alias) before evaluation changes its value.
+            if (expanded == null && model.GetConstantValue(expression, token) is { HasValue: true } result)
+            {
+                constant = result.Value;
+                if (constant is string value)
+                    return (SymbolDisplay.FormatLiteral(value, quote: true), value);
+            }
 
             // Apply replacements from the end so earlier source offsets remain valid.
             expanded = ResolvedPropertyAliases.Expand(expanded ?? expression.ToString(), expression, id,
                 target.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
         }
-        return expanded;
+        return (expanded, constant);
     }
 }

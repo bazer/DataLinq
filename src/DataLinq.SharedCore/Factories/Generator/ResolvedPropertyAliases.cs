@@ -11,7 +11,8 @@ internal readonly record struct ResolvedPropertyAliases(
     string? DeclarationName,
     bool IsNullable,
     bool IsReferenceType,
-    string? DefaultExpression)
+    string? DefaultExpression,
+    object? DefaultValue)
 {
     internal static string Expand(string text, SyntaxNode source, IdentifierNameSyntax id, string target)
     {

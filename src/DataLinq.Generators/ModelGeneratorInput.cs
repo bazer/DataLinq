@@ -255,6 +255,8 @@ internal readonly struct ModelDeclarationInput
             signature.Add(value.IsNullable.ToString());
             signature.Add(value.IsReferenceType.ToString());
             signature.Add(value.DefaultExpression ?? "");
+            signature.Add(value.DefaultValue?.GetType().FullName ?? "");
+            signature.Add(Convert.ToString(value.DefaultValue, System.Globalization.CultureInfo.InvariantCulture) ?? "");
         }
         return new(syntax, ModelDeclarationSnapshot.Create(syntax), attributes, aliases, signature.ToImmutable());
     }

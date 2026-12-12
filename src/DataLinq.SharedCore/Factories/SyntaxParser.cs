@@ -979,7 +979,10 @@ public class SyntaxParser
 
             var argument = attributeSyntax.ArgumentList!.Arguments[0];
             var codeExpression = argument.Expression.ToString();
-            return new DefaultAttribute(ParseDefaultAttributeValue(argument), codeExpression);
+            var constant = attributeSyntax.Parent?.Parent is PropertyDeclarationSyntax property
+                ? GetAliases(property).DefaultValue
+                : null;
+            return new DefaultAttribute(constant ?? ParseDefaultAttributeValue(argument), codeExpression);
         }
 
         if (name == "DefaultGuid")

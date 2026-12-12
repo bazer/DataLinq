@@ -7,6 +7,8 @@ using DataLinq.Mutation;
 using DataLinq.Testing;
 using Microsoft.Data.Sqlite;
 using Text = System.String;
+using I = System.Int32;
+using S = DataLinq.Tests.Unit.SQLite.Aliases.Customer;
 using Key = DataLinq.Tests.Unit.SQLite.Aliases.CustomerId;
 using Parent = DataLinq.Tests.Unit.SQLite.Aliases.Customer;
 using Children = DataLinq.Instances.IImmutableRelation<DataLinq.Tests.Unit.SQLite.Aliases.Order>;
@@ -16,6 +18,38 @@ namespace DataLinq.Tests.Unit.SQLite.Aliases;
 
 public sealed class SourceAliasTests
 {
+    [Test]
+    public async Task AliasedDefaultsAgreeInMutableModelsMetadataAndSqlite()
+    {
+        using var fixture = SqliteTestDatabase<AliasDb>.Create();
+        var properties = fixture.Database.Provider.Metadata.GetTableModel(typeof(AliasDefaults)).Model.ValueProperties;
+        var cast = properties["Aliased"].GetDefaultAttribute()!;
+        var name = properties["AliasName"].GetDefaultAttribute()!;
+        await Assert.That(cast.Value).IsEqualTo(1);
+        await Assert.That(cast.CodeExpression).IsEqualTo("(I)1");
+        await Assert.That(name.Value).IsEqualTo("S");
+        await Assert.That(name.CodeExpression).IsEqualTo("nameof(S)");
+
+        var mutable = new MutableAliasDefaults { Id = 1 };
+        await Assert.That(mutable.Aliased).IsEqualTo(1);
+        await Assert.That(mutable.Direct).IsEqualTo(mutable.Aliased);
+        await Assert.That(mutable.AliasName).IsEqualTo("S");
+
+        using var connection = new SqliteConnection(fixture.Database.Provider.ConnectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT sql FROM sqlite_schema WHERE name = 'alias_defaults'";
+        var ddl = (string)command.ExecuteScalar()!;
+        await Assert.That(ddl).Contains("DEFAULT 1");
+        await Assert.That(ddl).Contains("DEFAULT 'S'");
+        command.CommandText = "INSERT INTO alias_defaults (id) VALUES (1)";
+        command.ExecuteNonQuery();
+        var persisted = fixture.Query().Defaults.Single();
+        await Assert.That(persisted.Aliased).IsEqualTo(mutable.Aliased);
+        await Assert.That(persisted.Direct).IsEqualTo(mutable.Direct);
+        await Assert.That(persisted.AliasName).IsEqualTo(mutable.AliasName);
+    }
+
     [Test]
     public async Task DisabledAnnotationsAndBinaryCopiesUseGeneratedMetadata()
     {
@@ -96,9 +130,20 @@ public sealed class CustomerIdConverter : DataLinqScalarConverter<CustomerId, in
 [Database("aliases")]
 public partial class AliasDb(DataSourceAccess source) : IDatabaseModel<AliasDb>
 {
+    public DbRead<AliasDefaults> Defaults { get; } = new(source);
     public DbRead<Payload> Payloads { get; } = new(source);
     public DbRead<Customer> Customers { get; } = new(source);
     public DbRead<Order> Orders { get; } = new(source);
+}
+
+[Table("alias_defaults")]
+public abstract partial class AliasDefaults(IRowData row, IDataSourceAccess source)
+    : Immutable<AliasDefaults, AliasDb>(row, source), ITableModel<AliasDb>
+{
+    [PrimaryKey, Column("id")] public abstract int Id { get; }
+    [Column("aliased"), Default((I)1)] public abstract int Aliased { get; }
+    [Column("direct"), Default((int)1)] public abstract int Direct { get; }
+    [Column("alias_name"), Default(nameof(S))] public abstract string AliasName { get; }
 }
 
 #nullable disable

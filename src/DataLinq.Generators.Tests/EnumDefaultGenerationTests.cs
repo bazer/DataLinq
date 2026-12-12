@@ -55,10 +55,15 @@ public class EnumDefaultGenerationTests : GeneratorTestBase
     }
 
     [Test]
-    public async Task ReferencedConstantEdits_RefreshMetadataOnTheSameGeneratorDriver()
+    [Arguments("RowStatus", "(RowStatus)Defaults.State", "")]
+    [Arguments("int", "D.State", "using D = EnumDefaultCompilation.Defaults;")]
+    public async Task ReferencedConstantEdits_RefreshMetadataOnTheSameGeneratorDriver(
+        string propertyType, string expression, string import)
     {
         var model = CSharpSyntaxTree.ParseText(
-            ModelSource.Replace("Default(RowStatus.Inactive)", "Default((RowStatus)Defaults.State)"),
+            import + "\n" + ModelSource
+                .Replace("Default(RowStatus.Inactive)", $"Default({expression})")
+                .Replace("abstract RowStatus Status", $"abstract {propertyType} Status"),
             path: GeneratorTestPaths.TestModel("EnumDefaultModel.cs"));
         var constants = ConstantTree(1);
         var compilation = CSharpCompilation.Create("EnumDefaultIncremental", [model, constants],
@@ -75,7 +80,7 @@ public class EnumDefaultGenerationTests : GeneratorTestBase
             await Assert.That(diagnostics.Concat(output.GetDiagnostics()).Where(x => x.Severity == DiagnosticSeverity.Error)).IsEmpty();
             var generated = driver.GetRunResult().Results.Single().GeneratedSources;
             var metadata = generated.Single(x => x.HintName.EndsWith("ExampleDb.DataLinqMetadata.cs", StringComparison.Ordinal)).SourceText.ToString();
-            await Assert.That(metadata).Contains($"new global::DataLinq.Attributes.DefaultAttribute({value}, \"(RowStatus)Defaults.State\")");
+            await Assert.That(metadata).Contains($"new global::DataLinq.Attributes.DefaultAttribute({value}, \"{expression}\")");
             var fresh = CSharpGeneratorDriver.Create(new ModelGenerator().AsSourceGenerator()).RunGenerators(compilation);
             await Assert.That(Sources(driver)).IsEqualTo(Sources(fresh));
         }

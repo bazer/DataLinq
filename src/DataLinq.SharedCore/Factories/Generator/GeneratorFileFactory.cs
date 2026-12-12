@@ -909,7 +909,7 @@ public class GeneratorFileFactory
 
         foreach (var relation in model.RelationProperties.Values.Where(x => x.RelationPart.Type == RelationPartType.ForeignKey))
         {
-            var target = relation.RelationPart.GetOtherSide().ColumnIndex.Table.Model.CsType.Name;
+            var target = GetRelatedModelTypeName(relation);
             var nullable = Options.UseNullableReferenceTypes && relation.CsNullable ? "?" : "";
             var modifier = Options.AsyncNavigationOverrides.Contains(relation) ? "override" : "virtual";
             yield return $"{namespaceTab}{tab}/// <summary>Asynchronously resolves the {relation.PropertyName} reference using this model's source and shared relation state.</summary>";
@@ -1294,7 +1294,7 @@ public class GeneratorFileFactory
 
         foreach (var relationProperty in relationProps)
         {
-            var otherPart = relationProperty.RelationPart.GetOtherSide();
+            var target = GetRelatedModelTypeName(relationProperty);
 
             if (relationProperty.RelationPart.Type == RelationPartType.ForeignKey)
             {
@@ -1306,20 +1306,20 @@ public class GeneratorFileFactory
                     ? ""
                     : $" ?? throw new global::System.InvalidOperationException({missingMessage})";
 
-                yield return $"{namespaceTab}{tab}private IImmutableForeignKey<{otherPart.ColumnIndex.Table.Model.CsType.Name}>{GetUseNullableReferenceTypes()} _{relationProperty.PropertyName};";
-                yield return $"{namespaceTab}{tab}public override {otherPart.ColumnIndex.Table.Model.CsType.Name}{nullableChar} {relationProperty.PropertyName} => (_{relationProperty.PropertyName} ??= {GetImmutableForeignKeyExpression(relationProperty, otherPart.ColumnIndex.Table.Model.CsType.Name)}).Value{expressionSuffix};";
-                yield return $"{namespaceTab}{tab}public override async global::System.Threading.Tasks.ValueTask<{otherPart.ColumnIndex.Table.Model.CsType.Name}{nullableChar}> {relationProperty.PropertyName}Async(global::System.Threading.CancellationToken cancellationToken = default)";
+                yield return $"{namespaceTab}{tab}private IImmutableForeignKey<{target}>{GetUseNullableReferenceTypes()} _{relationProperty.PropertyName};";
+                yield return $"{namespaceTab}{tab}public override {target}{nullableChar} {relationProperty.PropertyName} => (_{relationProperty.PropertyName} ??= {GetImmutableForeignKeyExpression(relationProperty, target)}).Value{expressionSuffix};";
+                yield return $"{namespaceTab}{tab}public override async global::System.Threading.Tasks.ValueTask<{target}{nullableChar}> {relationProperty.PropertyName}Async(global::System.Threading.CancellationToken cancellationToken = default)";
                 yield return $"{namespaceTab}{tab}{{";
-                yield return $"{namespaceTab}{tab}{tab}var reference = _{relationProperty.PropertyName} ??= {GetImmutableForeignKeyExpression(relationProperty, otherPart.ColumnIndex.Table.Model.CsType.Name)};";
-                yield return $"{namespaceTab}{tab}{tab}if (reference is not global::DataLinq.Instances.IAsyncImmutableForeignKey<{otherPart.ColumnIndex.Table.Model.CsType.Name}> asyncReference)";
+                yield return $"{namespaceTab}{tab}{tab}var reference = _{relationProperty.PropertyName} ??= {GetImmutableForeignKeyExpression(relationProperty, target)};";
+                yield return $"{namespaceTab}{tab}{tab}if (reference is not global::DataLinq.Instances.IAsyncImmutableForeignKey<{target}> asyncReference)";
                 yield return $"{namespaceTab}{tab}{tab}{tab}throw new global::System.NotSupportedException(\"This reference does not implement asynchronous loading.\");";
                 yield return $"{namespaceTab}{tab}{tab}return (await asyncReference.GetAsync(cancellationToken).ConfigureAwait(false)){expressionSuffix};";
                 yield return $"{namespaceTab}{tab}}}";
             }
             else
             {
-                yield return $"{namespaceTab}{tab}private IImmutableRelation<{otherPart.ColumnIndex.Table.Model.CsType.Name}>{GetUseNullableReferenceTypes()} _{relationProperty.PropertyName};";
-                yield return $"{namespaceTab}{tab}public override IImmutableRelation<{otherPart.ColumnIndex.Table.Model.CsType.Name}> {relationProperty.PropertyName} => _{relationProperty.PropertyName} ??= {GetImmutableRelationExpression(relationProperty, otherPart.ColumnIndex.Table.Model.CsType.Name)};";
+                yield return $"{namespaceTab}{tab}private IImmutableRelation<{target}>{GetUseNullableReferenceTypes()} _{relationProperty.PropertyName};";
+                yield return $"{namespaceTab}{tab}public override IImmutableRelation<{target}> {relationProperty.PropertyName} => _{relationProperty.PropertyName} ??= {GetImmutableRelationExpression(relationProperty, target)};";
             }
 
             yield return $"";
@@ -1338,6 +1338,12 @@ public class GeneratorFileFactory
             : $"{model.CsType.Namespace}.{model.CsType.Name}";
 
         return Options.ReadSourceConstructorModelTypeNames.Contains(fullModelTypeName, StringComparer.Ordinal);
+    }
+
+    private static string GetRelatedModelTypeName(RelationProperty relation)
+    {
+        var target = relation.RelationPart.GetOtherSide().ColumnIndex.Table.Model.CsType;
+        return target.Namespace == relation.Model.CsType.Namespace ? target.Name : GetGlobalTypeName(target);
     }
 
     private string GetImmutableRelationExpression(RelationProperty relationProperty, string relatedModelName)
