@@ -213,16 +213,9 @@ public class ValueProperty : PropertyDefinition
         var defaultAttr = GetDefaultAttribute();
 
         if (defaultAttr is DefaultCurrentTimestampAttribute)
-        {
-            return CsType.Name switch
-            {
-                "DateOnly" => "DateOnly.FromDateTime(DateTime.Now)",
-                "TimeOnly" => "TimeOnly.FromDateTime(DateTime.Now)",
-                "DateTime" => "DateTime.Now",
-                _ => "DateTime.Now"
-            };
-        }
-        else if (defaultAttr is DefaultNewUUIDAttribute defaultNewUUID)
+            return CurrentTimestampExpression(string.Empty);
+
+        if (defaultAttr is DefaultNewUUIDAttribute defaultNewUUID)
         {
             if (CsType.Name is not ("Guid" or "System.Guid" or "global::System.Guid"))
                 throw new InvalidOperationException($"DefaultNewUUIDAttribute can only be used with Guid type, but found {CsType.Name}.");
@@ -242,11 +235,21 @@ public class ValueProperty : PropertyDefinition
         return defaultAttr?.Value.ToString();
     }
 
+    private string CurrentTimestampExpression(string prefix) => CsType.Name switch
+    {
+        "DateOnly" => $"{prefix}DateOnly.FromDateTime({prefix}DateTime.Now)",
+        "TimeOnly" => $"{prefix}TimeOnly.FromDateTime({prefix}DateTime.Now)",
+        _ => $"{prefix}DateTime.Now"
+    };
+
     public string? GetDefaultValueCode()
     {
         var defaultAttr = GetDefaultAttribute();
 
-        if (defaultAttr is DefaultCurrentTimestampAttribute || defaultAttr is DefaultNewUUIDAttribute)
+        if (defaultAttr is DefaultCurrentTimestampAttribute)
+            return CurrentTimestampExpression("global::System.");
+
+        if (defaultAttr is DefaultNewUUIDAttribute)
             return GetDefaultValue();
 
         if (defaultAttr is DefaultSqlAttribute)
@@ -300,8 +303,8 @@ public class ValueProperty : PropertyDefinition
             "uint" => $"{Convert.ToUInt32(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture)}U",
             "long" => $"{Convert.ToInt64(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture)}L",
             "ulong" => $"{Convert.ToUInt64(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture)}UL",
-            "float" => $"{Convert.ToSingle(value, CultureInfo.InvariantCulture).ToString("R", CultureInfo.InvariantCulture)}F",
-            "double" => $"{Convert.ToDouble(value, CultureInfo.InvariantCulture).ToString("R", CultureInfo.InvariantCulture)}D",
+            "float" => CSharpLiteralFormatter.FormatSingle(Convert.ToSingle(value, CultureInfo.InvariantCulture)),
+            "double" => CSharpLiteralFormatter.FormatDouble(Convert.ToDouble(value, CultureInfo.InvariantCulture)),
             "decimal" => $"{Convert.ToDecimal(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture)}M",
             "DateTime" => $"DateTime.Parse({CSharpLiteralFormatter.FormatString(((DateTime)value).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture))})",
             "DateTimeOffset" => $"DateTimeOffset.Parse({CSharpLiteralFormatter.FormatString(((DateTimeOffset)value).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture))})",

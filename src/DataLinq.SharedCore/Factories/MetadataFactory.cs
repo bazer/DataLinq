@@ -2898,7 +2898,7 @@ public static partial class MetadataFactory
     private static bool HasDatabaseEnumType(ValueProperty property) =>
         property.Column.DbTypes.Any(x => string.Equals(x.Name, "enum", StringComparison.OrdinalIgnoreCase));
 
-    private static bool IsValidCSharpIdentifier(string? value)
+    internal static bool IsValidCSharpIdentifier(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
             return false;
@@ -2926,7 +2926,7 @@ public static partial class MetadataFactory
         return true;
     }
 
-    private static bool IsValidCSharpTypeReferenceName(string? value)
+    internal static bool IsValidCSharpTypeReferenceName(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
             return false;
