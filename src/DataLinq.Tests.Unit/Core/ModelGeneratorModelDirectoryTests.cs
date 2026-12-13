@@ -437,6 +437,37 @@ public class ModelGeneratorModelDirectoryTests
 
     [Test]
     [NotInParallel]
+    [Arguments("string?[]", "T", "", null)]
+    [Arguments("int?[]", "T?", "", null)]
+    [Arguments("DataLinq.Tests.GeneratedModels.@enum", "T?", "public enum @enum { Active = 7 }", null)]
+    [Arguments("DataLinq.Tests.GeneratedModels.Status", "T?", "public enum Status { @default = 7 }", null)]
+    [Arguments("DataLinq.Tests.GeneratedModels.@enum", "@enum?", "public enum @enum { Active = 7 }", "T.Active")]
+    [Arguments("DataLinq.Tests.GeneratedModels.Status", "Status?", "public enum Status { @default = 7 }", "T.@default")]
+    public async Task UnsupportedAliasSpellingsAreNotSuggested(string target, string use, string declaration, string? expression)
+    {
+        using var fixture = ModelGeneratorFixture.Create(displayNameType: "INTEGER");
+        ThrowIfFailed(fixture.Generate(readExistingModels: false));
+        var account = Path.Combine(fixture.ModelDirectory, "Account.cs");
+        var source = $"using T = {target};\n" + File.ReadAllText(account)
+            .Replace("int? DisplayName", $"{use} DisplayName");
+        if (expression != null)
+            source = source.Replace("[Column(\"display_name\")]", $"[Default({expression}), Column(\"display_name\")]");
+        File.WriteAllText(account, InsertInNamespace(source, declaration));
+        var before = Snapshot(fixture.ModelDirectory);
+
+        var rejected = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
+
+        await Assert.That(rejected.HasFailed).IsTrue();
+        await Assert.That(Snapshot(fixture.ModelDirectory)).IsEqualTo(before);
+        var issue = DataLinqDiagnosticIssue.FromFailure(rejected.Failure).Single();
+        var span = issue.SourceLocation!.Value.Span!.Value;
+        await Assert.That(File.ReadAllText(account).Substring(span.Start, span.Length)).IsEqualTo(expression ?? use);
+        await Assert.That(issue.Message).Contains("uses alias 'T'");
+        await Assert.That(issue.Message).DoesNotContain("Use '");
+    }
+
+    [Test]
+    [NotInParallel]
     public async Task SuggestedStringTypeKeepsQuotedSqlDefault()
     {
         using var fixture = ModelGeneratorFixture.Create();

@@ -283,13 +283,14 @@ public class MetadataFromFileFactory
                     : null;
 
             if (underlying is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumeration &&
-                !CanUseSimpleTypeName(model, syntax.SpanStart, enumeration))
+                (!CanUseSimpleTypeName(model, syntax.SpanStart, enumeration) || !HasSupportedEnumNames(enumeration)))
                 return null;
 
             // Bind the type in its original scope. The spelling in the using directive
             // may refer to a different namespace when copied to the property.
-            return type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat
+            var spelling = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat
                 .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier));
+            return MetadataFactory.IsValidCSharpTypeReferenceName(spelling) ? spelling : null;
         }
 
         // A successful parse is insufficient: Convert.ToInt32 rounds where a C# cast truncates.
@@ -305,9 +306,16 @@ public class MetadataFromFileFactory
         // Enum members have dedicated metadata support. Other member accesses
         // would be copied into SQL as unevaluated C# expressions.
         return syntax is MemberAccessExpressionSyntax member &&
-            model.GetSymbolInfo(member).Symbol is IFieldSymbol { ContainingType.TypeKind: TypeKind.Enum } field
+            model.GetSymbolInfo(member).Symbol is IFieldSymbol { ContainingType.TypeKind: TypeKind.Enum } field &&
+            HasSupportedEnumNames(field.ContainingType)
             ? $"{field.ContainingType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}.{member.Name}" : null;
     }
+
+    // Regeneration writes the enum and all its members as unescaped identifiers.
+    private static bool HasSupportedEnumNames(INamedTypeSymbol type) =>
+        MetadataFactory.IsValidCSharpIdentifier(type.Name) &&
+        type.GetMembers().OfType<IFieldSymbol>().Where(field => field.IsConst)
+            .All(field => MetadataFactory.IsValidCSharpIdentifier(field.Name));
 
     // A wrapper can bind even when its element type is outside the scanned files.
     // Displaying an error symbol can lose global:: and select a different local type.

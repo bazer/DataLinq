@@ -98,6 +98,8 @@ For example, given `using S = MyApp.AccountStatus;`, write `[Default(AccountStat
 
 If the reader finds an in-scope alias in a property type or default, it reports the model, property and source span and stops before replacing files. This includes global aliases declared in a separate file under `ModelDirectory`. The reader cannot distinguish an alias declared outside the supplied files from an ordinary custom type.
 
+The CLI omits a suggested edit when regeneration cannot represent the type. This includes arrays with nullable elements such as `string?[]` and enums whose type or member names require escaping, such as `@enum` or `@default`. A nullable array such as `byte[]?` is supported.
+
 When a diagnostic omits a replacement for a default, write the intended constant as a literal. For example, with `using I = System.Int32;`, use `[Default(1)]` for `[Default((I)1.9)]` and `[Default(2147483647)]` for `[Default(I.MaxValue)]`. The reader checks suggested casts against the C# constant because numeric conversions can round differently.
 
 ## Enum Preservation
