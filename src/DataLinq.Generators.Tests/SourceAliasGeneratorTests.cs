@@ -171,6 +171,30 @@ public sealed class SourceAliasGeneratorTests : GeneratorTestBase
     }
 
     [Test]
+    public async Task AliasedTimestampDefaultsBindToFrameworkTypesWhenLocalTypesShareTheirNames()
+    {
+        var compilation = Compile(Imports + Database(), """
+            using Stamp = System.DateTime;
+            using Day = System.DateOnly;
+            using Clock = System.TimeOnly;
+
+            """ + Imports + Model("""
+            [Column("stamp"), DefaultCurrentTimestamp] public abstract Stamp ChangedAt { get; }
+            [Column("day"), DefaultCurrentTimestamp] public abstract Day ChangedOn { get; }
+            [Column("clock"), DefaultCurrentTimestamp] public abstract Clock ChangedTime { get; }
+            """), """
+            namespace AliasTests;
+            public struct DateTime { }
+            public struct DateOnly { }
+            public struct TimeOnly { }
+            """);
+
+        await AssertGeneratedProperty(compilation, "Customer", "ChangedAt", "System.DateTime", false);
+        await AssertGeneratedProperty(compilation, "Customer", "ChangedOn", "System.DateOnly", false);
+        await AssertGeneratedProperty(compilation, "Customer", "ChangedTime", "System.TimeOnly", false);
+    }
+
+    [Test]
     public async Task AliasedNonFiniteDefaultsUseNamedFloatingPointConstants()
     {
         var compilation = Compile(Imports + Database(), """

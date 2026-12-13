@@ -184,7 +184,7 @@ public class MetadataFromFileFactory
 
         var model = declarations.Value.GetSemanticModel(property.SyntaxTree);
         if (model.GetSymbolInfo(syntax).Symbol is INamedTypeSymbol { TypeKind: TypeKind.Enum } symbol &&
-            CanUseSimpleEnumName(model, syntax.SpanStart, symbol) &&
+            CanUseSimpleTypeName(model, syntax.SpanStart, symbol) &&
             symbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is EnumDeclarationSyntax declaration &&
             (declaration.SyntaxTree != property.SyntaxTree ||
                 declaration.Parent == property.Parent || declaration.Parent == property.Parent?.Parent))
@@ -199,7 +199,7 @@ public class MetadataFromFileFactory
             $"cannot safely preserve the enum '{name}' in this file. Resolve the type or move the enum to a separate file before regenerating.");
     }
 
-    private static bool CanUseSimpleEnumName(SemanticModel model, int position, INamedTypeSymbol symbol)
+    private static bool CanUseSimpleTypeName(SemanticModel model, int position, INamedTypeSymbol symbol)
     {
         var simple = SyntaxFactory.IdentifierName(symbol.Name);
         const SpeculativeBindingOption binding = SpeculativeBindingOption.BindAsTypeOrNamespace;
@@ -267,13 +267,23 @@ public class MetadataFromFileFactory
 
         if (syntax.Parent is PropertyDeclarationSyntax property)
         {
-            if (model.GetDeclaredSymbol(property)?.Type is not { TypeKind: not TypeKind.Error } type)
+            if (model.GetDeclaredSymbol(property)?.Type is not { } type || ContainsUnresolvedType(type))
                 return null;
 
             var underlying = type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
                 ? nullable.TypeArguments[0] : type;
+
+            // Temporal default validation and SQL formatting use the short CLR name.
+            // Only recommend it if the edited property still binds to the same type.
+            if (underlying is INamedTypeSymbol temporal &&
+                temporal.Name is "DateOnly" or "TimeOnly" or "DateTime" or "DateTimeOffset" or "TimeSpan" &&
+                SymbolEqualityComparer.Default.Equals(temporal, model.Compilation.GetTypeByMetadataName($"System.{temporal.Name}")))
+                return CanUseSimpleTypeName(model, syntax.SpanStart, temporal)
+                    ? type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)
+                    : null;
+
             if (underlying is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumeration &&
-                !CanUseSimpleEnumName(model, syntax.SpanStart, enumeration))
+                !CanUseSimpleTypeName(model, syntax.SpanStart, enumeration))
                 return null;
 
             // Bind the type in its original scope. The spelling in the using directive
@@ -298,6 +308,17 @@ public class MetadataFromFileFactory
             model.GetSymbolInfo(member).Symbol is IFieldSymbol { ContainingType.TypeKind: TypeKind.Enum } field
             ? $"{field.ContainingType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}.{member.Name}" : null;
     }
+
+    // A wrapper can bind even when its element type is outside the scanned files.
+    // Displaying an error symbol can lose global:: and select a different local type.
+    private static bool ContainsUnresolvedType(ITypeSymbol type) => type switch
+    {
+        IErrorTypeSymbol => true,
+        IArrayTypeSymbol array => ContainsUnresolvedType(array.ElementType),
+        INamedTypeSymbol named => named.TypeArguments.Any(ContainsUnresolvedType) ||
+            named.ContainingType is { } container && ContainsUnresolvedType(container),
+        _ => false
+    };
 
     private IEnumerable<SyntaxTree> ReadExternalProjectEnumSyntaxTrees(
         IEnumerable<string> srcPaths,

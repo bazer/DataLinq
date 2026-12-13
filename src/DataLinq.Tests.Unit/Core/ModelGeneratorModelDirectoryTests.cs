@@ -370,6 +370,73 @@ public class ModelGeneratorModelDirectoryTests
 
     [Test]
     [NotInParallel]
+    [Arguments("DateTime", "DefaultCurrentTimestamp", "CURRENT_TIMESTAMP")]
+    [Arguments("DateTimeOffset", "DefaultCurrentTimestamp", "CURRENT_TIMESTAMP")]
+    [Arguments("DateOnly", "DefaultCurrentTimestamp", "CURRENT_DATE")]
+    [Arguments("TimeOnly", "DefaultCurrentTimestamp", "CURRENT_TIME")]
+    [Arguments("DateTime", "DefaultDateTime(\"1970-01-01T00:00:00.1234567\")", "1970-01-01 00:00:00.1234567")]
+    [Arguments("DateTimeOffset", "DefaultDateTimeOffset(\"2020-02-03T04:05:06.7654321+05:30\")", "2020-02-03 04:05:06.7654321+05:30")]
+    [Arguments("TimeSpan", "DefaultTimeSpan(\"-1.01:00:00.1234567\")", "-1.01:00:00.1234567")]
+    public async Task SuggestedTemporalTypePreservesDefaults(string type, string attribute, string expected)
+    {
+        using var fixture = ModelGeneratorFixture.Create(displayNameType: "TEXT");
+        ThrowIfFailed(fixture.Generate(readExistingModels: false));
+        var account = Path.Combine(fixture.ModelDirectory, "Account.cs");
+        var source = InsertInNamespace(File.ReadAllText(account), $"using T = {type};")
+            .Replace("string? DisplayName", "T? DisplayName")
+            .Replace("[Column(\"display_name\")]", $"[{attribute}, Column(\"display_name\")]");
+        File.WriteAllText(account, source);
+        var suggestion = await ApplySuggestion(fixture, account, "T?");
+
+        var edited = new MetadataFromFileFactory(new MetadataFromFileFactoryOptions())
+            .ReadFiles("AppDb", [fixture.ModelDirectory]).ValueOrException().Single();
+        AssertRegeneratedModelsCompile(fixture, edited);
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = new SqlFromSQLiteFactory().GetCreateTables(edited, true).ValueOrException().Text;
+        command.ExecuteNonQuery();
+        if (attribute == "DefaultCurrentTimestamp")
+            await Assert.That(command.CommandText).Contains($"DEFAULT {expected}");
+        command.CommandText = "INSERT INTO account DEFAULT VALUES; SELECT display_name FROM account;";
+        var stored = command.ExecuteScalar();
+        await Assert.That(stored).IsTypeOf<string>();
+        if (attribute != "DefaultCurrentTimestamp")
+            await Assert.That(stored).IsEqualTo(expected);
+        await Assert.That(suggestion).IsEqualTo(type + "?");
+
+        var result = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
+        ThrowIfFailed(result);
+        AssertRegeneratedModelsCompile(fixture, result.Value);
+    }
+
+    [Test]
+    [NotInParallel]
+    [Arguments("System.DateTime", "T?", "public struct DateTime { }")]
+    [Arguments("Catalog.Id", "T?", "namespace Catalog { public struct Id { } }")]
+    [Arguments("Catalog.Id", "T[]", "namespace Catalog { public struct Id { } }")]
+    [Arguments("Catalog.Id", "System.Collections.Generic.List<T>", "namespace Catalog { public struct Id { } }")]
+    public async Task ShadowedOrUnresolvedAliasTargetDoesNotSuggestALocalNamesake(string target, string use, string local)
+    {
+        using var fixture = ModelGeneratorFixture.Create(displayNameType: "INTEGER");
+        ThrowIfFailed(fixture.Generate(readExistingModels: false));
+        var account = Path.Combine(fixture.ModelDirectory, "Account.cs");
+        // The global Catalog.Id is supplied by the consumer, outside the scanned files.
+        // Roslyn can still describe the array, nullable or generic wrapper.
+        var source = $"using T = global::{target};\n" + File.ReadAllText(account)
+            .Replace("int? DisplayName", $"{use} DisplayName");
+        File.WriteAllText(account, InsertInNamespace(source, local));
+        var before = Snapshot(fixture.ModelDirectory);
+        var rejected = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
+        await Assert.That(rejected.HasFailed).IsTrue();
+        await Assert.That(Snapshot(fixture.ModelDirectory)).IsEqualTo(before);
+        var issue = DataLinqDiagnosticIssue.FromFailure(rejected.Failure).Single();
+        await Assert.That(issue.Message).Contains("Write the property type without aliases");
+        await Assert.That(issue.Message).DoesNotContain("Use '");
+    }
+
+    [Test]
+    [NotInParallel]
     public async Task SuggestedStringTypeKeepsQuotedSqlDefault()
     {
         using var fixture = ModelGeneratorFixture.Create();
