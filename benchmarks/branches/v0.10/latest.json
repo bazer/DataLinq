@@ -1,18 +1,18 @@
 {
   "SchemaVersion": 3,
   "SchemaId": "v0.9.benchmark-history.v3",
-  "RunId": "20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b",
-  "GeneratedAtUtc": "2026-12-12T18:55:26.9876578Z",
-  "StartedAtUtc": "2026-12-12T18:53:36.1386644Z",
-  "CompletedAtUtc": "2026-12-12T18:55:26.9876578Z",
-  "DurationSeconds": 110.8489934,
+  "RunId": "20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13",
+  "GeneratedAtUtc": "2026-12-13T16:09:52.6081919Z",
+  "StartedAtUtc": "2026-12-13T16:07:59.1621958Z",
+  "CompletedAtUtc": "2026-12-13T16:09:52.6081919Z",
+  "DurationSeconds": 113.4459961,
   "Metadata": {
     "Repository": "bazer/DataLinq",
     "Branch": "v0.10",
-    "Commit": "35adbd06410934860cb32184f92ad251991eaec0",
+    "Commit": "dd467f133a284634ba97c787f9eaa249ad513ffe",
     "Workflow": "Benchmark History",
-    "RunId": "49012645739",
-    "RunNumber": "700",
+    "RunId": "49131982619",
+    "RunNumber": "702",
     "EventName": "push",
     "RunnerOs": "Linux",
     "RunnerArchitecture": "X64",
@@ -28,7 +28,7 @@
     "RepositoryRoot": "/home/runner/work/DataLinq/DataLinq",
     "BenchmarkProjectPath": "/home/runner/work/DataLinq/DataLinq/src/DataLinq.Benchmark/DataLinq.Benchmark.csproj",
     "BenchmarkAssemblyPath": "/home/runner/work/DataLinq/DataLinq/src/DataLinq.Benchmark/bin/Release/net10.0/DataLinq.Benchmark.dll",
-    "RunArtifactsDirectory": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b",
+    "RunArtifactsDirectory": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13",
     "Profile": "default",
     "ExpectedJob": "ShortRun",
     "Filter": "*EmployeesBenchmarks*",
@@ -140,11 +140,11 @@
         "-p:NuGetAudit=false"
       ],
       "WorkingDirectory": "/home/runner/work/DataLinq/DataLinq",
-      "StartedAtUtc": "2026-12-12T18:53:36.3155266Z",
-      "CompletedAtUtc": "2026-12-12T18:53:42.1555615Z",
-      "DurationSeconds": 5.8385404,
+      "StartedAtUtc": "2026-12-13T16:07:59.3423287Z",
+      "CompletedAtUtc": "2026-12-13T16:08:02.2405597Z",
+      "DurationSeconds": 2.8971861,
       "ExitCode": 0,
-      "LogPath": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/benchmark-restore-20261212-185342156-18980bb50fcf4bd181fa9dede5ebd08b.log",
+      "LogPath": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/benchmark-restore-20261213-160802240-9afdb0a8e4b94b9f91e315b11e2cad76.log",
       "Environment": {
         "Profile": null,
         "BenchmarkRunId": null,
@@ -177,11 +177,11 @@
         "-p:NuGetAudit=false"
       ],
       "WorkingDirectory": "/home/runner/work/DataLinq/DataLinq",
-      "StartedAtUtc": "2026-12-12T18:53:42.1678751Z",
-      "CompletedAtUtc": "2026-12-12T18:54:09.2175394Z",
-      "DurationSeconds": 27.0477925,
+      "StartedAtUtc": "2026-12-13T16:08:02.2520879Z",
+      "CompletedAtUtc": "2026-12-13T16:08:33.1898111Z",
+      "DurationSeconds": 30.9361947,
       "ExitCode": 0,
-      "LogPath": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/benchmark-build-20261212-185409217-5360e5722c9d43fcb20a8fb3908fa3e6.log",
+      "LogPath": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/benchmark-build-20261213-160833189-575e6b9f4b744f03b6fb674f153fb716.log",
       "Environment": {
         "Profile": null,
         "BenchmarkRunId": null,
@@ -203,7 +203,7 @@
       "Arguments": [
         "/home/runner/work/DataLinq/DataLinq/src/DataLinq.Benchmark/bin/Release/net10.0/DataLinq.Benchmark.dll",
         "--artifacts",
-        "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b",
+        "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13",
         "--filter",
         "*EmployeesBenchmarks*",
         "--join",
@@ -214,16 +214,16 @@
         "macro-bulk"
       ],
       "WorkingDirectory": "/home/runner/work/DataLinq/DataLinq/src/DataLinq.Benchmark",
-      "StartedAtUtc": "2026-12-12T18:54:09.2182008Z",
-      "CompletedAtUtc": "2026-12-12T18:55:26.857512Z",
-      "DurationSeconds": 77.638943,
+      "StartedAtUtc": "2026-12-13T16:08:33.1905803Z",
+      "CompletedAtUtc": "2026-12-13T16:09:52.4807629Z",
+      "DurationSeconds": 79.2897997,
       "ExitCode": 0,
-      "LogPath": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/benchmark-benchmark-20261212-185526857-237be9927d81409dba6eaf4cb65bd9c2.log",
+      "LogPath": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/benchmark-benchmark-20261213-160952480-014c01f21e1f4e0a822d3fd9436fb47c.log",
       "Environment": {
         "Profile": "default",
-        "BenchmarkRunId": "20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b",
-        "ArtifactsDirectory": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b",
-        "ResultsDirectory": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/results",
+        "BenchmarkRunId": "20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13",
+        "ArtifactsDirectory": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13",
+        "ResultsDirectory": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/results",
         "ProviderIds": [
           "sqlite-memory"
         ],
@@ -238,23 +238,23 @@
   "Warnings": [
     {
       "Kind": "BenchmarkDotNet",
-      "Message": "EmployeesBenchmarks.'Warm relation traversal': ShortRun -> The minimum observed iteration time is 374.983us which is very small. It's recommended to increase it to at least 100ms using more operations."
+      "Message": "EmployeesBenchmarks.'Warm relation traversal': ShortRun -> The minimum observed iteration time is 396.404us which is very small. It's recommended to increase it to at least 100ms using more operations."
     },
     {
       "Kind": "BenchmarkDotNet",
-      "Message": "EmployeesBenchmarks.'Warm primary-key fetch': ShortRun  -> The minimum observed iteration time is 4.806ms which is very small. It's recommended to increase it to at least 100ms using more operations."
+      "Message": "EmployeesBenchmarks.'Warm primary-key fetch': ShortRun  -> The minimum observed iteration time is 4.845ms which is very small. It's recommended to increase it to at least 100ms using more operations."
     },
     {
       "Kind": "BenchmarkDotNet",
-      "Message": "EmployeesBenchmarks.'Cold primary-key fetch': ShortRun  -> The minimum observed iteration time is 58.311ms which is very small. It's recommended to increase it to at least 100ms using more operations."
+      "Message": "EmployeesBenchmarks.'Cold primary-key fetch': ShortRun  -> The minimum observed iteration time is 67.258ms which is very small. It's recommended to increase it to at least 100ms using more operations."
     },
     {
       "Kind": "BenchmarkDotNet",
-      "Message": "EmployeesBenchmarks.'Update employees': ShortRun        -> The minimum observed iteration time is 56.77ms which is very small. It's recommended to increase it to at least 100ms using more operations."
+      "Message": "EmployeesBenchmarks.'Update employees': ShortRun        -> The minimum observed iteration time is 55.827ms which is very small. It's recommended to increase it to at least 100ms using more operations."
     },
     {
       "Kind": "BenchmarkDotNet",
-      "Message": "EmployeesBenchmarks.'CRUD workflow small': ShortRun     -> The minimum observed iteration time is 42.328ms which is very small. It's recommended to increase it to at least 100ms using more operations."
+      "Message": "EmployeesBenchmarks.'CRUD workflow small': ShortRun     -> The minimum observed iteration time is 40.587ms which is very small. It's recommended to increase it to at least 100ms using more operations."
     }
   ],
   "Failure": null,
@@ -264,147 +264,147 @@
     "Files": [
       {
         "Kind": "benchmark-log",
-        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/benchmark-benchmark-20261212-185526857-237be9927d81409dba6eaf4cb65bd9c2.log",
-        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/benchmark-benchmark-20261212-185526857-237be9927d81409dba6eaf4cb65bd9c2.log",
-        "SizeBytes": 51893,
-        "Sha256": "849f0cfb4b71bab8e38e80838d4de0efd1444b20a9e44a7ea4bf45ba5f92e786"
+        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/benchmark-benchmark-20261213-160952480-014c01f21e1f4e0a822d3fd9436fb47c.log",
+        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/benchmark-benchmark-20261213-160952480-014c01f21e1f4e0a822d3fd9436fb47c.log",
+        "SizeBytes": 51496,
+        "Sha256": "80b42560776d95e7c9be3d4a1a85e72fc5bcccb4595a37d0af5baf119f0baf61"
       },
       {
         "Kind": "build-log",
-        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/benchmark-build-20261212-185409217-5360e5722c9d43fcb20a8fb3908fa3e6.log",
-        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/benchmark-build-20261212-185409217-5360e5722c9d43fcb20a8fb3908fa3e6.log",
+        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/benchmark-build-20261213-160833189-575e6b9f4b744f03b6fb674f153fb716.log",
+        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/benchmark-build-20261213-160833189-575e6b9f4b744f03b6fb674f153fb716.log",
         "SizeBytes": 76,
-        "Sha256": "184421356c12391ba50df44bc2aa9a85e0093185355f9a9eb3586297f6ac88f6"
+        "Sha256": "af05a08d6511aade70026ffeaef90a0fe5ceff0066b7cf38bac9ea66f25f918a"
       },
       {
         "Kind": "restore-log",
-        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/benchmark-restore-20261212-185342156-18980bb50fcf4bd181fa9dede5ebd08b.log",
-        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/benchmark-restore-20261212-185342156-18980bb50fcf4bd181fa9dede5ebd08b.log",
+        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/benchmark-restore-20261213-160802240-9afdb0a8e4b94b9f91e315b11e2cad76.log",
+        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/benchmark-restore-20261213-160802240-9afdb0a8e4b94b9f91e315b11e2cad76.log",
         "SizeBytes": 0,
         "Sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
       },
       {
         "Kind": "telemetry-json",
-        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/results/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b-cold-primary-key-fetch-sqlite-memory-telemetry.json",
-        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/results/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b-cold-primary-key-fetch-sqlite-memory-telemetry.json",
+        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/results/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13-cold-primary-key-fetch-sqlite-memory-telemetry.json",
+        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/results/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13-cold-primary-key-fetch-sqlite-memory-telemetry.json",
         "SizeBytes": 1597,
         "Sha256": "aea7d7396950cec2dc88d4bf6bbdf06cd6d30448285e6b735153bf3f47523f71"
       },
       {
         "Kind": "telemetry-json",
-        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/results/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b-cold-relation-traversal-sqlite-memory-telemetry.json",
-        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/results/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b-cold-relation-traversal-sqlite-memory-telemetry.json",
+        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/results/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13-cold-relation-traversal-sqlite-memory-telemetry.json",
+        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/results/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13-cold-relation-traversal-sqlite-memory-telemetry.json",
         "SizeBytes": 1616,
         "Sha256": "f2258ec2cd36f4dc49466ae580ce845874cdea4656d6135a5b44b47fe8b1b927"
       },
       {
         "Kind": "telemetry-json",
-        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/results/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b-crud-workflow-batch-sqlite-memory-telemetry.json",
-        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/results/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b-crud-workflow-batch-sqlite-memory-telemetry.json",
+        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/results/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13-crud-workflow-batch-sqlite-memory-telemetry.json",
+        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/results/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13-crud-workflow-batch-sqlite-memory-telemetry.json",
         "SizeBytes": 1593,
         "Sha256": "849ae1c63f0508e1027624a6e143ae251faf48deded062e088370db0eb8d9cdc"
       },
       {
         "Kind": "telemetry-json",
-        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/results/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b-crud-workflow-small-sqlite-memory-telemetry.json",
-        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/results/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b-crud-workflow-small-sqlite-memory-telemetry.json",
+        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/results/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13-crud-workflow-small-sqlite-memory-telemetry.json",
+        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/results/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13-crud-workflow-small-sqlite-memory-telemetry.json",
         "SizeBytes": 1592,
         "Sha256": "067120e3caca00993ae168cc77847b58acf07640d658ab37f2c16cf52e3851aa"
       },
       {
         "Kind": "telemetry-json",
-        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/results/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b-provider-initialization-sqlite-memory-telemetry.json",
-        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/results/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b-provider-initialization-sqlite-memory-telemetry.json",
+        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/results/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13-provider-initialization-sqlite-memory-telemetry.json",
+        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/results/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13-provider-initialization-sqlite-memory-telemetry.json",
         "SizeBytes": 1595,
         "Sha256": "de8a8352c8aa869614b3dbf441f3547b86dc8896fa2525d30b9dec2b4d2b523d"
       },
       {
         "Kind": "telemetry-json",
-        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/results/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b-startup-primary-key-fetch-sqlite-memory-telemetry.json",
-        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/results/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b-startup-primary-key-fetch-sqlite-memory-telemetry.json",
+        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/results/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13-startup-primary-key-fetch-sqlite-memory-telemetry.json",
+        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/results/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13-startup-primary-key-fetch-sqlite-memory-telemetry.json",
         "SizeBytes": 1597,
         "Sha256": "359d21a9e21ba3bc3a375c7c97f2e1ceaa1d87ce3ee6c3a5edddb0212922ec7f"
       },
       {
         "Kind": "summary-json",
-        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/results/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b-summary.json",
-        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/results/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b-summary.json",
+        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/results/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13-summary.json",
+        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/results/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13-summary.json",
         "SizeBytes": 24598,
-        "Sha256": "f1d7f6100d00a48dadf7d6a09e54164f92e55d7abb8a0d6b42078ee12ab79fcb"
+        "Sha256": "8f363783a128cf58f661e8b445200ce9719486a16ca20d46b9d994e45666f88b"
       },
       {
         "Kind": "telemetry-json",
-        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/results/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b-update-employees-sqlite-memory-telemetry.json",
-        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/results/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b-update-employees-sqlite-memory-telemetry.json",
+        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/results/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13-update-employees-sqlite-memory-telemetry.json",
+        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/results/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13-update-employees-sqlite-memory-telemetry.json",
         "SizeBytes": 1599,
         "Sha256": "acd5a84c0a8da90df8dc89d1f02a1501eea29794a4e2d4e11c528e16199c39c2"
       },
       {
         "Kind": "telemetry-json",
-        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/results/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b-warm-primary-key-fetch-sqlite-memory-telemetry.json",
-        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/results/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b-warm-primary-key-fetch-sqlite-memory-telemetry.json",
+        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/results/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13-warm-primary-key-fetch-sqlite-memory-telemetry.json",
+        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/results/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13-warm-primary-key-fetch-sqlite-memory-telemetry.json",
         "SizeBytes": 1597,
         "Sha256": "41c747bc929de501f8303fae859a51223b1c7511733cce77bbcb9dd456c3bbdd"
       },
       {
         "Kind": "telemetry-json",
-        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/results/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b-warm-relation-traversal-sqlite-memory-telemetry.json",
-        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/results/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b-warm-relation-traversal-sqlite-memory-telemetry.json",
+        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/results/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13-warm-relation-traversal-sqlite-memory-telemetry.json",
+        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/results/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13-warm-relation-traversal-sqlite-memory-telemetry.json",
         "SizeBytes": 1598,
         "Sha256": "7daf0612da80a851eb9891d9bc0ae452d5ccb9153a36fda0421e6b9e3307b78e"
       },
       {
         "Kind": "benchmarkdotnet-markdown",
-        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/results/DataLinq.Benchmark.EmployeesBenchmarks-report-github.md",
-        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/results/DataLinq.Benchmark.EmployeesBenchmarks-report-github.md",
+        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/results/DataLinq.Benchmark.EmployeesBenchmarks-report-github.md",
+        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/results/DataLinq.Benchmark.EmployeesBenchmarks-report-github.md",
         "SizeBytes": 2103,
-        "Sha256": "81adda7df546e9f73a29eb1e9b91336a1b0573815d6662223dc0f0d384911d9f"
+        "Sha256": "c4b866267428f7214517fc99b045ac1a10cb958abf6f85d4c20c792d1b6f173c"
       },
       {
         "Kind": "benchmarkdotnet-csv",
-        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/results/DataLinq.Benchmark.EmployeesBenchmarks-report.csv",
-        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261212-185336136-0eacf241915c4b9ba5fcf779b7b71e5b/results/DataLinq.Benchmark.EmployeesBenchmarks-report.csv",
-        "SizeBytes": 4367,
-        "Sha256": "0893766ed22cb59e90cbaaee4d8686ed0bdf62290eaeb58599a3147383bd8906"
+        "Path": "/home/runner/work/DataLinq/DataLinq/artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/results/DataLinq.Benchmark.EmployeesBenchmarks-report.csv",
+        "RepositoryRelativePath": "artifacts/benchmarks/runs/20261213-160759160-716fa64503614a7a9378b4ce4dcf8b13/results/DataLinq.Benchmark.EmployeesBenchmarks-report.csv",
+        "SizeBytes": 4369,
+        "Sha256": "14bcf1e9281e984d459ede851cf1335bca5c3623937dcb6e4436325e25a9efe3"
       }
     ]
   },
   "RunnerEvidence": {
     "Start": {
       "Captured": true,
-      "Commit": "35adbd06410934860cb32184f92ad251991eaec0",
+      "Commit": "dd467f133a284634ba97c787f9eaa249ad513ffe",
       "Branch": "v0.10",
       "Dirty": true,
       "StatusSha256": "7e51a23e0c9e23376600a50869136cb50637e783a985070a88aa51d01ab5d149"
     },
     "End": {
       "Captured": true,
-      "Commit": "35adbd06410934860cb32184f92ad251991eaec0",
+      "Commit": "dd467f133a284634ba97c787f9eaa249ad513ffe",
       "Branch": "v0.10",
       "Dirty": true,
       "StatusSha256": "7e51a23e0c9e23376600a50869136cb50637e783a985070a88aa51d01ab5d149"
     },
     "EntryAssembly": {
       "Name": "DataLinq.Benchmark.CLI",
-      "InformationalVersion": "1.0.0+35adbd06410934860cb32184f92ad251991eaec0",
-      "RepositoryCommit": "35adbd06410934860cb32184f92ad251991eaec0",
+      "InformationalVersion": "1.0.0+dd467f133a284634ba97c787f9eaa249ad513ffe",
+      "RepositoryCommit": "dd467f133a284634ba97c787f9eaa249ad513ffe",
       "RepositoryCommitCaptured": true,
       "RepositoryBuildState": "clean"
     },
     "DevToolsAssembly": {
       "Name": "DataLinq.DevTools",
-      "InformationalVersion": "1.0.0+35adbd06410934860cb32184f92ad251991eaec0",
-      "RepositoryCommit": "35adbd06410934860cb32184f92ad251991eaec0",
+      "InformationalVersion": "1.0.0+dd467f133a284634ba97c787f9eaa249ad513ffe",
+      "RepositoryCommit": "dd467f133a284634ba97c787f9eaa249ad513ffe",
       "RepositoryCommitCaptured": true,
       "RepositoryBuildState": "clean"
     },
     "BenchmarkAssembly": {
       "Path": "/home/runner/work/DataLinq/DataLinq/src/DataLinq.Benchmark/bin/Release/net10.0/DataLinq.Benchmark.dll",
-      "Sha256": "a60f566d99ceae444cd11946514d7641596a2d08a1079a99f078b4b5898f4335",
+      "Sha256": "114a701701506eac2e4c93c63cae6d7eacdf8abb23e5b77397c1a55505a6cfe2",
       "Identity": {
         "Name": "DataLinq.Benchmark",
-        "InformationalVersion": "1.0.0+35adbd06410934860cb32184f92ad251991eaec0",
-        "RepositoryCommit": "35adbd06410934860cb32184f92ad251991eaec0",
+        "InformationalVersion": "1.0.0+dd467f133a284634ba97c787f9eaa249ad513ffe",
+        "RepositoryCommit": "dd467f133a284634ba97c787f9eaa249ad513ffe",
         "RepositoryCommitCaptured": true,
         "RepositoryBuildState": "dirty"
       }
@@ -415,14 +415,14 @@
     "ValidForEvidence": false,
     "BenchmarkTargetStart": {
       "Captured": true,
-      "Commit": "35adbd06410934860cb32184f92ad251991eaec0",
+      "Commit": "dd467f133a284634ba97c787f9eaa249ad513ffe",
       "Branch": "v0.10",
       "Dirty": true,
       "StatusSha256": "7e51a23e0c9e23376600a50869136cb50637e783a985070a88aa51d01ab5d149"
     },
     "BenchmarkTargetEnd": {
       "Captured": true,
-      "Commit": "35adbd06410934860cb32184f92ad251991eaec0",
+      "Commit": "dd467f133a284634ba97c787f9eaa249ad513ffe",
       "Branch": "v0.10",
       "Dirty": true,
       "StatusSha256": "7e51a23e0c9e23376600a50869136cb50637e783a985070a88aa51d01ab5d149"
@@ -430,22 +430,22 @@
     "BenchmarkTargetStateChangedDuringRun": false,
     "BenchmarkAssemblyMatchesTarget": true
   },
-  "RowAggregateSha256": "c25e26da25e6273f58db9f5ecbe8295ce976e7826debfe88bf70540dc2647668",
+  "RowAggregateSha256": "0b551eb2666cbcdb4c00ce5e28f755986aee78cb312ecc450de2e00aa2357d08",
   "Rows": [
     {
       "Method": "Warm relation traversal",
       "ProviderName": "sqlite-memory",
       "Category": "relation-traversal",
-      "MeanMicroseconds": 1.097,
-      "ErrorMicroseconds": 22.534,
-      "MedianMicroseconds": 0.3926,
-      "StdDevMicroseconds": 1.235,
+      "MeanMicroseconds": 1.322,
+      "ErrorMicroseconds": 27.276,
+      "MedianMicroseconds": 0.5242,
+      "StdDevMicroseconds": 1.495,
       "MinMicroseconds": null,
       "MaxMicroseconds": null,
       "AllocatedBytes": 0,
-      "NoisePercent": 2054.147675478578,
-      "UncertaintyPercent": 2054.147675478578,
-      "StdDevPercent": 112.57976298997265,
+      "NoisePercent": 2063.237518910741,
+      "UncertaintyPercent": 2063.237518910741,
+      "StdDevPercent": 113.08623298033282,
       "OperationsPerInvoke": 1000,
       "TrackingGroup": "phase10-key-foundation",
       "TelemetryDelta": {
@@ -499,16 +499,16 @@
       "Method": "Warm primary-key fetch",
       "ProviderName": "sqlite-memory",
       "Category": "read-hotpath",
-      "MeanMicroseconds": 9.695,
-      "ErrorMicroseconds": 130.827,
-      "MedianMicroseconds": 6.3522,
-      "StdDevMicroseconds": 7.171,
+      "MeanMicroseconds": 9.916,
+      "ErrorMicroseconds": 130.862,
+      "MedianMicroseconds": 6.7801,
+      "StdDevMicroseconds": 7.173,
       "MinMicroseconds": null,
       "MaxMicroseconds": null,
       "AllocatedBytes": 1812.48,
-      "NoisePercent": 1349.4275399690562,
-      "UncertaintyPercent": 1349.4275399690562,
-      "StdDevPercent": 73.96596183599794,
+      "NoisePercent": 1319.7055264219441,
+      "UncertaintyPercent": 1319.7055264219441,
+      "StdDevPercent": 72.33763614360629,
       "OperationsPerInvoke": 1000,
       "TrackingGroup": "phase2-watch",
       "TelemetryDelta": {
@@ -562,16 +562,16 @@
       "Method": "Cold primary-key fetch",
       "ProviderName": "sqlite-memory",
       "Category": "read-hotpath",
-      "MeanMicroseconds": 65.45,
-      "ErrorMicroseconds": 220.504,
-      "MedianMicroseconds": 58.6349,
-      "StdDevMicroseconds": 12.087,
+      "MeanMicroseconds": 69.742,
+      "ErrorMicroseconds": 40.368,
+      "MedianMicroseconds": 70.4686,
+      "StdDevMicroseconds": 2.213,
       "MinMicroseconds": null,
       "MaxMicroseconds": null,
       "AllocatedBytes": 7720.96,
-      "NoisePercent": 336.9045072574484,
-      "UncertaintyPercent": 336.9045072574484,
-      "StdDevPercent": 18.467532467532465,
+      "NoisePercent": 57.88190760230564,
+      "UncertaintyPercent": 57.88190760230564,
+      "StdDevPercent": 3.1731237991454213,
       "OperationsPerInvoke": 1000,
       "TrackingGroup": null,
       "TelemetryDelta": {
@@ -625,16 +625,16 @@
       "Method": "Update employees",
       "ProviderName": "sqlite-memory",
       "Category": "mutation",
-      "MeanMicroseconds": 94.153,
-      "ErrorMicroseconds": 711.962,
-      "MedianMicroseconds": 91.0552,
-      "StdDevMicroseconds": 39.025,
+      "MeanMicroseconds": 95.325,
+      "ErrorMicroseconds": 729.002,
+      "MedianMicroseconds": 94.4209,
+      "StdDevMicroseconds": 39.959,
       "MinMicroseconds": null,
       "MaxMicroseconds": null,
-      "AllocatedBytes": 20428.8,
-      "NoisePercent": 756.1755865453039,
-      "UncertaintyPercent": 756.1755865453039,
-      "StdDevPercent": 41.44849340966299,
+      "AllocatedBytes": 20367.36,
+      "NoisePercent": 764.7542617361656,
+      "UncertaintyPercent": 764.7542617361656,
+      "StdDevPercent": 41.91869918699187,
       "OperationsPerInvoke": 1000,
       "TrackingGroup": null,
       "TelemetryDelta": {
@@ -688,16 +688,16 @@
       "Method": "Cold relation traversal",
       "ProviderName": "sqlite-memory",
       "Category": "relation-traversal",
-      "MeanMicroseconds": 264.556,
-      "ErrorMicroseconds": 456.936,
-      "MedianMicroseconds": 265.9015,
-      "StdDevMicroseconds": 25.046,
+      "MeanMicroseconds": 268.585,
+      "ErrorMicroseconds": 876.181,
+      "MedianMicroseconds": 286.3748,
+      "StdDevMicroseconds": 48.026,
       "MinMicroseconds": null,
       "MaxMicroseconds": null,
       "AllocatedBytes": 17377.28,
-      "NoisePercent": 172.71806347238393,
-      "UncertaintyPercent": 172.71806347238393,
-      "StdDevPercent": 9.467182751477948,
+      "NoisePercent": 326.2211218050152,
+      "UncertaintyPercent": 326.2211218050152,
+      "StdDevPercent": 17.881117709477447,
       "OperationsPerInvoke": 1000,
       "TrackingGroup": null,
       "TelemetryDelta": {
@@ -751,16 +751,16 @@
       "Method": "Startup primary-key fetch",
       "ProviderName": "sqlite-memory",
       "Category": "startup",
-      "MeanMicroseconds": 319.426,
-      "ErrorMicroseconds": 204.63,
-      "MedianMicroseconds": 318.9994,
-      "StdDevMicroseconds": 11.216,
+      "MeanMicroseconds": 326.04,
+      "ErrorMicroseconds": 858.891,
+      "MedianMicroseconds": 327.0708,
+      "StdDevMicroseconds": 47.079,
       "MinMicroseconds": null,
       "MaxMicroseconds": null,
       "AllocatedBytes": 58716.16,
-      "NoisePercent": 64.06178582832956,
-      "UncertaintyPercent": 64.06178582832956,
-      "StdDevPercent": 3.5112983914897344,
+      "NoisePercent": 263.4311740890688,
+      "UncertaintyPercent": 263.4311740890688,
+      "StdDevPercent": 14.43963930806036,
       "OperationsPerInvoke": 1,
       "TrackingGroup": "phase2-watch",
       "TelemetryDelta": {
@@ -814,16 +814,16 @@
       "Method": "Provider initialization",
       "ProviderName": "sqlite-memory",
       "Category": "startup",
-      "MeanMicroseconds": 601.379,
-      "ErrorMicroseconds": 1470.043,
-      "MedianMicroseconds": 603.78,
-      "StdDevMicroseconds": 80.578,
+      "MeanMicroseconds": 629.814,
+      "ErrorMicroseconds": 1025.941,
+      "MedianMicroseconds": 637.3806,
+      "StdDevMicroseconds": 56.235,
       "MinMicroseconds": null,
       "MaxMicroseconds": null,
-      "AllocatedBytes": 353679.36,
-      "NoisePercent": 244.4453497711094,
-      "UncertaintyPercent": 244.4453497711094,
-      "StdDevPercent": 13.398871593454379,
+      "AllocatedBytes": 353505.28,
+      "NoisePercent": 162.89587084440805,
+      "UncertaintyPercent": 162.89587084440805,
+      "StdDevPercent": 8.928826605950329,
       "OperationsPerInvoke": 1,
       "TrackingGroup": "phase2-watch",
       "TelemetryDelta": {
@@ -877,16 +877,16 @@
       "Method": "CRUD workflow batch",
       "ProviderName": "sqlite-memory",
       "Category": "macro-bulk",
-      "MeanMicroseconds": 810.154,
-      "ErrorMicroseconds": 228.197,
-      "MedianMicroseconds": 807.9128,
-      "StdDevMicroseconds": 12.508,
+      "MeanMicroseconds": 775.593,
+      "ErrorMicroseconds": 730.231,
+      "MedianMicroseconds": 759.8813,
+      "StdDevMicroseconds": 40.026,
       "MinMicroseconds": null,
       "MaxMicroseconds": null,
       "AllocatedBytes": 87582.72,
-      "NoisePercent": 28.167113906738717,
-      "UncertaintyPercent": 28.167113906738717,
-      "StdDevPercent": 1.5439039984990508,
+      "NoisePercent": 94.15131389788202,
+      "UncertaintyPercent": 94.15131389788202,
+      "StdDevPercent": 5.160696396176862,
       "OperationsPerInvoke": 300,
       "TrackingGroup": null,
       "TelemetryDelta": {
@@ -940,16 +940,16 @@
       "Method": "CRUD workflow small",
       "ProviderName": "sqlite-memory",
       "Category": "macro-readwrite",
-      "MeanMicroseconds": 854.756,
-      "ErrorMicroseconds": 183.724,
-      "MedianMicroseconds": 851.7252,
-      "StdDevMicroseconds": 10.071,
+      "MeanMicroseconds": 884.061,
+      "ErrorMicroseconds": 1693.481,
+      "MedianMicroseconds": 851.7286,
+      "StdDevMicroseconds": 92.825,
       "MinMicroseconds": null,
       "MaxMicroseconds": null,
       "AllocatedBytes": 87541.76,
-      "NoisePercent": 21.494321186397052,
-      "UncertaintyPercent": 21.494321186397052,
-      "StdDevPercent": 1.1782309805371358,
+      "NoisePercent": 191.55703056689526,
+      "UncertaintyPercent": 191.55703056689526,
+      "StdDevPercent": 10.499841074315007,
       "OperationsPerInvoke": 50,
       "TrackingGroup": null,
       "TelemetryDelta": {
