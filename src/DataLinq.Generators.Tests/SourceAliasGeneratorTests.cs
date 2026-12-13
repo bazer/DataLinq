@@ -69,6 +69,23 @@ public sealed class SourceAliasGeneratorTests : GeneratorTestBase
     }
 
     [Test]
+    public async Task GlobalArrayAliasUsesTheNullableContextOfEachModel()
+    {
+        var db = Database("public DbRead<Order> Orders { get; } = new(source);");
+        var compilation = Compile(Imports + db, """
+            #nullable enable
+            global using Texts = string?[];
+            """, "#nullable disable\n" + Imports + Model("""
+            [Nullable, Column("names")] public abstract Texts Names { get; }
+            """), "#nullable enable\n" + Imports + Model("""
+            [Column("labels")] public abstract Texts Labels { get; }
+            """, "Order"));
+
+        await AssertGeneratedProperty(compilation, "Customer", "Names", "string[]", true);
+        await AssertGeneratedProperty(compilation, "Order", "Labels", "string?[]", false);
+    }
+
+    [Test]
     public async Task EnabledAnnotationsMatchDirectPropertyTypes()
     {
         var compilation = Compile(Imports + Database(), "#nullable enable\nusing Text = System.String;\n" + Imports + Model("""

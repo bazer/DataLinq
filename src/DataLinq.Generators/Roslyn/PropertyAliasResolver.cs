@@ -16,12 +16,17 @@ internal static class PropertyAliasResolver
         genericsOptions: SymbolDisplayGenericsOptions.IncludeTypeParameters,
         miscellaneousOptions: SymbolDisplayMiscellaneousOptions.UseSpecialTypes);
 
-    private static readonly SymbolDisplayFormat DeclarationFormat = SymbolDisplayFormat.FullyQualifiedFormat
+    private static readonly SymbolDisplayFormat AnnotatedDeclarationFormat = SymbolDisplayFormat.FullyQualifiedFormat
         .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
 
     public static IReadOnlyDictionary<PropertyDeclarationSyntax, ResolvedPropertyAliases> Resolve(
         TypeDeclarationSyntax model, SemanticModel semanticModel, CancellationToken cancellationToken)
     {
+        // A global alias can carry nested annotations from another file.
+        // Emit them only when the model's nullable context allows them.
+        var declarationFormat = (semanticModel.GetNullableContext(model.SpanStart) & NullableContext.AnnotationsEnabled) != 0
+            ? AnnotatedDeclarationFormat
+            : SymbolDisplayFormat.FullyQualifiedFormat;
         var result = new Dictionary<PropertyDeclarationSyntax, ResolvedPropertyAliases>();
         foreach (var property in model.Members.OfType<PropertyDeclarationSyntax>())
         {
@@ -51,9 +56,8 @@ internal static class PropertyAliasResolver
                 nullable = true;
             }
 
-            // Only top-level nullability is emitted separately. Keep annotations on
-            // array elements, containing types and closed generic arguments.
-            var declaration = type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(DeclarationFormat);
+            // Top-level nullability is emitted separately.
+            var declaration = type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(declarationFormat);
             var modelType = new CsTypeDeclaration(type.ToDisplayString(ModelFormat),
                 type.ContainingNamespace?.ToDisplayString() ?? string.Empty, SourceModelSyntaxResolver.GetModelCsType(type));
             var enumIdentity = type.TypeKind == TypeKind.Enum &&
