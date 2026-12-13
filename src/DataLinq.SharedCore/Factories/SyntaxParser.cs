@@ -22,6 +22,7 @@ public class SyntaxParser
     private readonly ImmutableArray<TypeDeclarationSyntax> modelSyntaxes;
     private readonly ImmutableArray<EnumDeclarationSyntax> enumSyntaxes;
     internal FilePropertyResolver? ResolveFileProperty { get; set; }
+    internal Func<SyntaxTree, SemanticModel>? GetFileSemanticModel { get; set; }
     internal IReadOnlyDictionary<PropertyDeclarationSyntax, ResolvedPropertyAliases>? PropertyAliases { get; set; }
     public Func<AttributeSyntax, TypeAttribute?>? TypeAttributeResolver { get; set; }
 
@@ -985,6 +986,11 @@ public class SyntaxParser
             var constant = attributeSyntax.Parent?.Parent is PropertyDeclarationSyntax property
                 ? GetAliases(property).DefaultValue
                 : null;
+            // Keep the member expression for regeneration, but use its numeric value in DDL.
+            if (GetFileSemanticModel != null && argument.Expression is MemberAccessExpressionSyntax member &&
+                GetFileSemanticModel(member.SyntaxTree).GetSymbolInfo(member).Symbol is
+                    IFieldSymbol { ContainingType.TypeKind: TypeKind.Enum, HasConstantValue: true } field)
+                constant = field.ConstantValue;
             return new DefaultAttribute(constant ?? ParseDefaultAttributeValue(argument), codeExpression);
         }
 
@@ -1806,19 +1812,35 @@ public class SyntaxParser
                 return null;
 
             return allEnums.FirstOrDefault(e => e.Identifier.ValueText == enumName &&
-                GetQualifiedEnumName(e) == aliases.DeclarationName);
+                GetEnumDeclarationIdentity(e) == aliases.EnumDeclarationName);
         }
 
-        return allEnums.FirstOrDefault(e => e.Identifier.ValueText == enumName && IsDeclaredInSameSyntaxTree(source, e))
+        // Multiple models can declare unrelated enums with the same name in one file.
+        // Prefer the actual symbol over declaration order when reading the supplied files.
+        if (GetFileSemanticModel != null && enumSyntaxes.Any(e => e.Identifier.ValueText == enumName))
+        {
+            var syntax = source.Type is NullableTypeSyntax nullable ? nullable.ElementType : source.Type;
+            if (GetFileSemanticModel(source.SyntaxTree).GetSymbolInfo(syntax).Symbol is INamedTypeSymbol symbol)
+            {
+                if (symbol.TypeKind == TypeKind.Enum &&
+                    symbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is EnumDeclarationSyntax declaration)
+                    return declaration;
+                if (symbol.TypeKind != TypeKind.Error)
+                    return null;
+            }
+        }
+
+        return allEnums.FirstOrDefault(e => e.Identifier.ValueText == enumName && e.Parent == source.Parent)
+            ?? allEnums.FirstOrDefault(e => e.Identifier.ValueText == enumName && IsDeclaredInSameSyntaxTree(source, e))
             ?? allEnums.FirstOrDefault(e => e.Identifier.ValueText == enumName);
     }
 
-    private static string GetQualifiedEnumName(EnumDeclarationSyntax declaration)
+    internal static string GetEnumDeclarationIdentity(EnumDeclarationSyntax declaration)
     {
         var containers = declaration.Ancestors().Reverse().Select(ancestor => ancestor switch
         {
             BaseNamespaceDeclarationSyntax ns => ns.Name.ToString(),
-            TypeDeclarationSyntax type => type.Identifier.Text,
+            TypeDeclarationSyntax type => type.Arity == 0 ? type.Identifier.Text : $"{type.Identifier.Text}`{type.Arity}",
             _ => null
         });
         return "global::" + string.Join(".", containers.Where(name => name != null).Append(declaration.Identifier.Text));

@@ -109,6 +109,51 @@ public sealed class SourceAliasGeneratorTests : GeneratorTestBase
     }
 
     [Test]
+    public async Task RemovingAnAliasDoesNotSwitchToAnUnrelatedNestedEnum()
+    {
+        var compilation = Compile(Imports + Database(), "using S = AliasTests.Status;\n" + Imports + Model("""
+            [Column("original"), Default(S.Active)] public abstract S Original { get; }
+            [Column("regenerated"), Default(Status.Active)] public abstract Status Regenerated { get; }
+            """), """
+            namespace AliasTests;
+            public class Another { public enum Status { Active = 99 } }
+            public enum Status { Active = 7 }
+            """);
+        var metadata = compilation.SyntaxTrees.Single(t => t.FilePath.EndsWith("CustomerDb.DataLinqMetadata.cs", StringComparison.Ordinal)).ToString();
+        await Assert.That(metadata.Split("(\"Active\", 7)").Length).IsEqualTo(3);
+        await Assert.That(metadata).DoesNotContain("(\"Active\", 99)");
+    }
+
+    [Test]
+    public async Task QualifiedAndAliasedEnumsInsideGenericTypesKeepTheirMemberMetadata()
+    {
+        var compilation = Compile(Imports + Database(), "using S = Domain.Container<int>.Status;\n" + Imports + Model("""
+            [Column("original")] public abstract S Original { get; }
+            [Column("direct")] public abstract Domain.Container<int>.Status Direct { get; }
+            """), """
+            namespace Domain;
+            public class Container { public enum Status { Active = 99 } }
+            public class Container<T> { public enum Status { Active = 7 } }
+            """);
+        var metadata = compilation.SyntaxTrees.Single(t => t.FilePath.EndsWith("CustomerDb.DataLinqMetadata.cs", StringComparison.Ordinal)).ToString();
+        await Assert.That(metadata.Split("(\"Active\", 7)").Length).IsEqualTo(3);
+        await Assert.That(metadata).DoesNotContain("(\"Active\", 99)");
+    }
+
+    [Test]
+    public async Task RegeneratedEnumNameAndItsAliasRemainDistinctFromPrimitiveKeywords()
+    {
+        var compilation = Compile(Imports + Database(), "using S = AliasTests.Byte;\n" + Imports + Model("""
+            [Nullable, Column("state")] public abstract Byte? State { get; }
+            [Nullable, Column("aliased")] public abstract S? Aliased { get; }
+            [Nullable, Column("number")] public abstract byte? Number { get; }
+            """), "namespace AliasTests; public enum Byte { Active = 7 }");
+        await AssertGeneratedProperty(compilation, "Customer", "State", "AliasTests.Byte?", true);
+        await AssertGeneratedProperty(compilation, "Customer", "Aliased", "AliasTests.Byte?", true);
+        await AssertGeneratedProperty(compilation, "Customer", "Number", "byte?", true);
+    }
+
+    [Test]
     public async Task AliasedNonFiniteDefaultsUseNamedFloatingPointConstants()
     {
         var compilation = Compile(Imports + Database(), """

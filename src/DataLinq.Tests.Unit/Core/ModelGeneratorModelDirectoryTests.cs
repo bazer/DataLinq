@@ -95,13 +95,13 @@ public class ModelGeneratorModelDirectoryTests
     [Test]
     [NotInParallel]
     [Arguments("using S = System.String;", "nameof(S)", "S", "\"S\"")]
-    [Arguments("using Text = System.String;", "Text", "Text", "System.String")]
-    [Arguments("using Bcl = System;", "Bcl.String", "Bcl", "System.String")]
-    [Arguments("using Bcl = System;", "Bcl::String", "Bcl", "System.String")]
+    [Arguments("using Text = System.String;", "Text", "Text", "string")]
+    [Arguments("using Bcl = System;", "Bcl.String", "Bcl", "string")]
+    [Arguments("using Bcl = System;", "Bcl::String", "Bcl", "string")]
     [Arguments("global using Field = byte[];", "Field", "Field", "byte[]")]
-    [Arguments("using Element = System.Byte;", "Element[]", "Element", "System.Byte[]")]
-    [Arguments("using S = DataLinq.Tests.GeneratedModels.AccountStatus;", "S.Active", "S", "DataLinq.Tests.GeneratedModels.AccountStatus.Active")]
-    [Arguments("global using S = DataLinq.Tests.GeneratedModels.AccountStatus;", "S.Active", "S", "DataLinq.Tests.GeneratedModels.AccountStatus.Active")]
+    [Arguments("using Element = System.Byte;", "Element[]", "Element", "byte[]")]
+    [Arguments("using S = DataLinq.Tests.GeneratedModels.AccountStatus;", "S.Active", "S", "global::DataLinq.Tests.GeneratedModels.AccountStatus.Active")]
+    [Arguments("global using S = DataLinq.Tests.GeneratedModels.AccountStatus;", "S.Active", "S", "global::DataLinq.Tests.GeneratedModels.AccountStatus.Active")]
     public async Task ReadExistingAliasesFailAtTheUseBeforeOverwritingFiles(string import, string use, string alias, string target)
     {
         using var fixture = ModelGeneratorFixture.Create();
@@ -217,6 +217,194 @@ public class ModelGeneratorModelDirectoryTests
             await Assert.That(metadata.DeclaredInModelFile).IsTrue();
             await Assert.That(metadata.DeclaredInClass).IsEqualTo(nested);
             await Assert.That(metadata.CsEnumValues.Single()).IsEqualTo(("Active", 7));
+        }
+    }
+
+    [Test]
+    [NotInParallel]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task OverwriteSplitsModelsSharingOneNamespaceEnumWithoutDuplicatingIt(bool useAlias)
+    {
+        using var fixture = ModelGeneratorFixture.CreateWithColumns("current_state INTEGER",
+            "CREATE TABLE profile (id INTEGER PRIMARY KEY, previous_state INTEGER);");
+        ThrowIfFailed(fixture.Generate(readExistingModels: false));
+        var account = Path.Combine(fixture.ModelDirectory, "Account.cs");
+        var profile = Path.Combine(fixture.ModelDirectory, "Profile.cs");
+        const string target = "DataLinq.Tests.GeneratedModels.Status";
+        var profileClass = CSharpSyntaxTree.ParseText(File.ReadAllText(profile)).GetRoot()
+            .DescendantNodes().OfType<ClassDeclarationSyntax>().Single().ToString()
+            .Replace("int? PreviousState", useAlias ? "S? PreviousState" : $"{target}? PreviousState");
+        var source = File.ReadAllText(account).Replace("int? CurrentState", "Status? CurrentState");
+        source = InsertInNamespace(source, "public enum Status { Active = 7 }\n" + profileClass);
+        File.Delete(profile);
+        File.WriteAllText(account, useAlias ? $"using S = {target};\n" + source : source);
+        if (useAlias)
+            await ApplySuggestion(fixture, account, "S?");
+
+        var result = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
+        ThrowIfFailed(result);
+        AssertRegeneratedModelsCompile(fixture, result.Value);
+        var firstWrite = Snapshot(fixture.ModelDirectory);
+        var second = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
+        ThrowIfFailed(second);
+        await Assert.That(Snapshot(fixture.ModelDirectory)).IsEqualTo(firstWrite);
+        foreach (var table in second.Value.TableModels)
+        {
+            var state = table.Model.ValueProperties.Values.Single(p => p.PropertyName.EndsWith("State", StringComparison.Ordinal));
+            await Assert.That(state.CsNullable).IsTrue();
+            await Assert.That(state.EnumProperty!.Value.CsEnumValues.Single()).IsEqualTo(("Active", 7));
+        }
+    }
+
+    [Test]
+    [NotInParallel]
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task OverwriteKeepsSameNamedEnumsInTheirDeclaringScopes(bool useAlias, bool separateFile)
+    {
+        using var fixture = ModelGeneratorFixture.CreateWithColumns("current_state INTEGER",
+            "CREATE TABLE profile (id INTEGER PRIMARY KEY, previous_state INTEGER);");
+        ThrowIfFailed(fixture.Generate(readExistingModels: false));
+        var account = Path.Combine(fixture.ModelDirectory, "Account.cs");
+        var profile = Path.Combine(fixture.ModelDirectory, "Profile.cs");
+        var profileClass = CSharpSyntaxTree.ParseText(File.ReadAllText(profile)).GetRoot()
+            .DescendantNodes().OfType<ClassDeclarationSyntax>().Single().ToString()
+            .Replace("int? PreviousState { get; }", "Status? PreviousState { get; }\npublic enum Status { Active = 99 }");
+        const string declaration = "public enum Status { Active = 7 }";
+        const string modelNamespace = "DataLinq.Tests.GeneratedModels";
+        var statusFile = separateFile ? Path.Combine(fixture.ModelDirectory, "Status.cs") : account;
+        if (separateFile)
+            File.WriteAllText(statusFile, $"namespace {modelNamespace}; {declaration}");
+        var source = File.ReadAllText(account).Replace("int? CurrentState { get; }",
+            "Status? CurrentState { get; }" + (separateFile ? "" : "\n" + declaration));
+        File.Delete(profile);
+        if (useAlias)
+        {
+            var target = separateFile ? "Status" : "Account.Status";
+            source = $"using S = {modelNamespace}.{target};\n" + source.Replace("Status? CurrentState", "S? CurrentState");
+        }
+        File.WriteAllText(account, InsertInNamespace(source, profileClass));
+        if (useAlias)
+            await ApplySuggestion(fixture, account, "S?");
+
+        var result = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
+        ThrowIfFailed(result);
+        AssertRegeneratedModelsCompile(fixture, result.Value);
+        await Assert.That(File.ReadAllText(statusFile)).Contains("Active = 7");
+        await Assert.That(File.ReadAllText(profile)).Contains("Active = 99");
+    }
+
+    [Test]
+    [NotInParallel]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task SuggestedExternalEnumEditPreservesEnumMetadataAndSqlDefault(bool aliasType)
+    {
+        using var fixture = ModelGeneratorFixture.Create(displayNameType: "INTEGER");
+        ThrowIfFailed(fixture.Generate(readExistingModels: false));
+        var account = Path.Combine(fixture.ModelDirectory, "Account.cs");
+        var source = "using S = DataLinq.Tests.GeneratedModels.Status;\n" + File.ReadAllText(account)
+            .Replace("int? DisplayName", aliasType ? "S? DisplayName" : "Status? DisplayName")
+            .Replace("[Column(\"display_name\")]", "[Default(S.Active), Column(\"display_name\")]");
+        File.WriteAllText(account, source);
+        File.WriteAllText(Path.Combine(fixture.ModelDirectory, "Status.cs"),
+            "namespace DataLinq.Tests.GeneratedModels; public enum Status { Active = 7 }");
+        if (aliasType)
+            await ApplySuggestion(fixture, account, "S?");
+        await ApplySuggestion(fixture, account, "S.Active");
+
+        var database = new MetadataFromFileFactory(new MetadataFromFileFactoryOptions())
+            .ReadFiles("AppDb", [fixture.ModelDirectory]).ValueOrException().Single();
+        var state = database.TableModels.Single().Model.ValueProperties["DisplayName"];
+        await Assert.That(state.EnumProperty.HasValue).IsTrue();
+        await Assert.That(new SqlFromSQLiteFactory().GetDefaultValue(state.Column)).IsEqualTo("7");
+        var result = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
+        ThrowIfFailed(result);
+        AssertRegeneratedModelsCompile(fixture, result.Value);
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task SuggestedEnumEditsKeepTheOriginalNamespaceWhenShadowedAtTheProperty()
+    {
+        using var fixture = ModelGeneratorFixture.Create(displayNameType: "INTEGER");
+        ThrowIfFailed(fixture.Generate(readExistingModels: false));
+        var account = Path.Combine(fixture.ModelDirectory, "Account.cs");
+        var source = "using Catalog;\nusing S = Catalog.Status;\n" + File.ReadAllText(account)
+            .Replace("int? DisplayName", "S? DisplayName")
+            .Replace("[Column(\"display_name\")]", "[Default(S.Active), Column(\"display_name\")]");
+        File.WriteAllText(account, source);
+        File.WriteAllText(Path.Combine(fixture.ModelDirectory, "Status.cs"), """
+            namespace Catalog { public enum Status { Active = 7 } }
+            namespace DataLinq.Tests.GeneratedModels.Catalog { public enum Status { Active = 99 } }
+            """);
+        await ApplySuggestion(fixture, account, "S?");
+        await ApplySuggestion(fixture, account, "S.Active");
+
+        var database = new MetadataFromFileFactory(new MetadataFromFileFactoryOptions())
+            .ReadFiles("AppDb", [fixture.ModelDirectory]).ValueOrException().Single();
+        var state = database.TableModels.Single().Model.ValueProperties["DisplayName"];
+        await Assert.That(state.GetDefaultAttribute()!.Value).IsEqualTo(7);
+        await Assert.That(state.CsType.Namespace).IsEqualTo("Catalog");
+        var result = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
+        ThrowIfFailed(result);
+        AssertRegeneratedModelsCompile(fixture, result.Value);
+    }
+
+    [Test]
+    [NotInParallel]
+    [Arguments("using Text = System.String;", "Text?", "string?")]
+    [Arguments("using Binary = System.Byte[];", "Binary?", "byte[]?")]
+    public async Task SuggestedReferenceTypeKeepsNullableAnnotation(string import, string use, string expected)
+    {
+        using var fixture = ModelGeneratorFixture.Create(displayNameType: "TEXT");
+        ThrowIfFailed(fixture.Generate(readExistingModels: false));
+        var account = Path.Combine(fixture.ModelDirectory, "Account.cs");
+        var source = import + "\n" + File.ReadAllText(account).Replace("string? DisplayName", $"{use} DisplayName");
+        File.WriteAllText(account, source);
+        var suggested = await ApplySuggestion(fixture, account, use);
+        await Assert.That(suggested).IsEqualTo(expected);
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task SuggestedStringTypeKeepsQuotedSqlDefault()
+    {
+        using var fixture = ModelGeneratorFixture.Create();
+        ThrowIfFailed(fixture.Generate(readExistingModels: false));
+        var account = Path.Combine(fixture.ModelDirectory, "Account.cs");
+        var source = "using Text = System.String;\n" + File.ReadAllText(account)
+            .Replace("string DisplayName", "Text DisplayName")
+            .Replace("[Column(\"display_name\")]", "[Default(\"Ada Lovelace\"), Column(\"display_name\")]");
+        File.WriteAllText(account, source);
+        await ApplySuggestion(fixture, account, "Text");
+        var database = new MetadataFromFileFactory(new MetadataFromFileFactoryOptions())
+            .ReadFiles("AppDb", [fixture.ModelDirectory]).ValueOrException().Single();
+        var state = database.TableModels.Single().Model.ValueProperties["DisplayName"];
+        await Assert.That(new SqlFromSQLiteFactory().GetDefaultValue(state.Column)).IsEqualTo("'Ada Lovelace'");
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task RepeatedOverwriteDoesNotTurnAUserEnumNamedByteIntoAPrimitive()
+    {
+        using var fixture = ModelGeneratorFixture.Create(displayNameType: "INTEGER");
+        ThrowIfFailed(fixture.Generate(readExistingModels: false));
+        var account = Path.Combine(fixture.ModelDirectory, "Account.cs");
+        var source = "using S = DataLinq.Tests.GeneratedModels.Byte;\n" + File.ReadAllText(account)
+            .Replace("int? DisplayName", "S? DisplayName");
+        File.WriteAllText(account, InsertInNamespace(source, "public enum Byte { Active = 7 }"));
+        await ApplySuggestion(fixture, account, "S?");
+
+        for (var pass = 0; pass < 2; pass++)
+        {
+            var result = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
+            ThrowIfFailed(result);
+            await Assert.That(File.ReadAllText(account)).Contains("public enum Byte");
+            await Assert.That(result.Value.TableModels.Single().Model.ValueProperties["DisplayName"].EnumProperty.HasValue).IsTrue();
+            AssertRegeneratedModelsCompile(fixture, result.Value);
         }
     }
 
@@ -483,7 +671,7 @@ public class ModelGeneratorModelDirectoryTests
         public static ModelGeneratorFixture Create(string displayNameType = "TEXT NOT NULL") =>
             CreateWithColumns($"\"display_name\" {displayNameType}");
 
-        public static ModelGeneratorFixture CreateWithColumns(string columns)
+        public static ModelGeneratorFixture CreateWithColumns(string columns, string additionalTables = "")
         {
             SQLiteProvider.RegisterProvider();
 
@@ -500,6 +688,7 @@ public class ModelGeneratorModelDirectoryTests
                     "id" INTEGER PRIMARY KEY AUTOINCREMENT,
                     {columns}
                 );
+                {additionalTables}
                 """;
             command.ExecuteNonQuery();
 

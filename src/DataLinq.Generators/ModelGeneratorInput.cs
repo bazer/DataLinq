@@ -251,6 +251,7 @@ internal readonly struct ModelDeclarationInput
             var value = item.Value;
             signature.Add(item.Key.Identifier.ValueText);
             signature.Add(value.DeclarationName ?? "");
+            signature.Add(value.EnumDeclarationName ?? "");
             signature.Add(value.Type?.ModelCsType.ToString() ?? "");
             signature.Add(value.IsNullable.ToString());
             signature.Add(value.IsReferenceType.ToString());
@@ -341,6 +342,7 @@ internal readonly struct ModelDeclarationSnapshot : IEquatable<ModelDeclarationS
             _ => Enumerable.Empty<UsingDirectiveSyntax>()
         });
         return string.Join("\n", imports.Select(static item => item.WithoutTrivia().NormalizeWhitespace().ToFullString()))
+            + (syntax is EnumDeclarationSyntax declaration ? "\n" + SyntaxParser.GetEnumDeclarationIdentity(declaration) : "")
             + "\n" + syntax.WithoutTrivia().NormalizeWhitespace().ToFullString();
     }
 

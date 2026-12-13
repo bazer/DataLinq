@@ -69,11 +69,15 @@ public class ModelFileFactory
                 .Concat(FileFooter(options.UseFileScopedNamespaces))
                 .ToJoinedString("\n"));
 
+        // A single input file may declare several models sharing a namespace enum.
+        var namespaceEnums = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         foreach (var table in database.TableModels.Where(x => !x.IsStub))
         {
             var namespaceName = options.NamespaceName ?? table.Model.CsType.Namespace;
             if (namespaceName == null)
                 throw new Exception($"Namespace is null for '{table.Model.CsType.Name}'");
+            if (!namespaceEnums.TryGetValue(namespaceName, out var writtenEnums))
+                namespaceEnums[namespaceName] = writtenEnums = new HashSet<string>(StringComparer.Ordinal);
 
             var sourceUsings = table.Model.Usings?.Select(x => x.FullNamespaceName) ?? new List<string>();
             var usings = options.Usings
@@ -91,7 +95,7 @@ public class ModelFileFactory
 
             var file =
                 FileHeader(namespaceName, options.UseFileScopedNamespaces, usings)
-                .Concat(ModelFileContents(table.Model, options))
+                .Concat(ModelFileContents(table.Model, options, writtenEnums))
                 .Concat(FileFooter(options.UseFileScopedNamespaces))
                 .ToJoinedString("\n");
 
@@ -144,12 +148,12 @@ public class ModelFileFactory
         yield return namespaceTab + "}";
     }
 
-    private IEnumerable<string> ModelFileContents(ModelDefinition model, ModelFileFactoryOptions options)
+    private IEnumerable<string> ModelFileContents(ModelDefinition model, ModelFileFactoryOptions options, HashSet<string> namespaceEnums)
     {
         var valueProps = OrderValueProperties(model, options.ModelLayout);
         var relationProps = OrderRelationProperties(model);
 
-        foreach (var row in WriteEnums(valueProps, declaredInClass: false))
+        foreach (var row in WriteEnums(valueProps, namespaceEnums, declaredInClass: false))
             yield return row;
 
         if (model.ModelInstanceInterface != null)
@@ -284,7 +288,7 @@ public class ModelFileFactory
 
         yield return namespaceTab + "{";
 
-        foreach (var row in WriteEnums(valueProps, declaredInClass: true))
+        foreach (var row in WriteEnums(valueProps, new HashSet<string>(StringComparer.Ordinal), declaredInClass: true))
             yield return tab + row;
 
         var unwrittenRelations = new HashSet<RelationProperty>(relationProps);
@@ -617,9 +621,8 @@ public class ModelFileFactory
         }
     }
 
-    private IEnumerable<string> WriteEnums(IEnumerable<ValueProperty> properties, bool declaredInClass)
+    private IEnumerable<string> WriteEnums(IEnumerable<ValueProperty> properties, HashSet<string> written, bool declaredInClass)
     {
-        var written = new HashSet<string>(StringComparer.Ordinal);
         foreach (var property in properties)
         {
             if (property.EnumProperty is not { DeclaredInModelFile: true } definition ||

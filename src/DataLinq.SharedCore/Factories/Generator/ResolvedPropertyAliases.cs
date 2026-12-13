@@ -12,7 +12,8 @@ internal readonly record struct ResolvedPropertyAliases(
     bool IsNullable,
     bool IsReferenceType,
     string? DefaultExpression,
-    object? DefaultValue)
+    object? DefaultValue,
+    string? EnumDeclarationName = null)
 {
     internal static InvocationExpressionSyntax? GetNameOfInvocation(IdentifierNameSyntax id) =>
         id.Parent is ArgumentSyntax { Parent.Parent: InvocationExpressionSyntax invocation } &&

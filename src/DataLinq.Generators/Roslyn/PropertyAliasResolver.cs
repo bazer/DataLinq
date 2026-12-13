@@ -29,8 +29,14 @@ internal static class PropertyAliasResolver
                 continue;
 
             var (defaultExpression, defaultValue) = ResolveDefault(property, semanticModel, cancellationToken);
-            if (!property.Type.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>()
-                    .Any(id => GetAlias(id, semanticModel, cancellationToken) != null) ||
+            var syntax = property.Type is NullableTypeSyntax annotation ? annotation.ElementType : property.Type;
+            var hasAlias = syntax.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>()
+                .Any(id => GetAlias(id, semanticModel, cancellationToken) != null);
+            // Regeneration can replace an alias with the simple enum name. Keep
+            // its identity even when another model declares a namesake.
+            var directEnum = !hasAlias && syntax is NameSyntax &&
+                semanticModel.GetTypeInfo(syntax, cancellationToken).Type?.TypeKind == TypeKind.Enum;
+            if ((!hasAlias && !directEnum) ||
                 semanticModel.GetDeclaredSymbol(property, cancellationToken)?.Type is not { TypeKind: not TypeKind.Error } type)
             {
                 if (defaultExpression != null)
@@ -50,7 +56,11 @@ internal static class PropertyAliasResolver
             var declaration = type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(DeclarationFormat);
             var modelType = new CsTypeDeclaration(type.ToDisplayString(ModelFormat),
                 type.ContainingNamespace?.ToDisplayString() ?? string.Empty, SourceModelSyntaxResolver.GetModelCsType(type));
-            result.Add(property, new(modelType, declaration, nullable, type.IsReferenceType, defaultExpression, defaultValue));
+            var enumIdentity = type.TypeKind == TypeKind.Enum &&
+                type.OriginalDefinition.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken) is EnumDeclarationSyntax enumSyntax
+                ? SyntaxParser.GetEnumDeclarationIdentity(enumSyntax) : null;
+            result.Add(property, new(modelType, hasAlias || syntax is not IdentifierNameSyntax ? declaration : null,
+                nullable, type.IsReferenceType, defaultExpression, defaultValue, enumIdentity));
         }
         return result;
     }

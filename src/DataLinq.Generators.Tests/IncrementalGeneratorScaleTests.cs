@@ -197,6 +197,35 @@ public sealed class IncrementalGeneratorScaleTests : GeneratorTestBase
         }
     }
 
+    [Test]
+    public async Task MovingAnEnumBetweenContainersRefreshesAliasedMetadata()
+    {
+        static SyntaxTree Enums(string first, string second) => Parse($$"""
+            namespace Domain;
+            public class {{first}} { public enum State { Active = 7 } }
+            public class {{second}} { public enum State { Active = 99 } }
+            """, "States.cs");
+        var original = Enums("A", "B");
+        var moved = Enums("B", "A");
+        var compilation = CreateCompilation(original,
+            Parse(SourceAliasGeneratorTests.Imports + SourceAliasGeneratorTests.Database(), "Db.cs"),
+            Parse("using S = Domain.A.State;\n" + SourceAliasGeneratorTests.Imports +
+                SourceAliasGeneratorTests.Model("[Column(\"state\")] public abstract S State { get; }"), "Customer.cs"));
+        var driver = CreateDriver();
+        var current = original;
+        foreach (var next in new[] { original, moved, original })
+        {
+            if (next != current)
+                compilation = compilation.ReplaceSyntaxTree(current, next);
+            driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
+            SourceAliasGeneratorTests.ThrowOnErrors(output, diagnostics);
+            var metadata = output.SyntaxTrees.Single(t => t.FilePath.EndsWith("CustomerDb.DataLinqMetadata.cs", StringComparison.Ordinal));
+            await Assert.That(metadata.ToString()).Contains(next == moved ? "(\"Active\", 99)" : "(\"Active\", 7)");
+            await AssertEquivalentToFresh(driver, compilation);
+            current = next;
+        }
+    }
+
     private static async Task AssertEquivalentToFresh(GeneratorDriver incremental, Compilation compilation)
     {
         var fresh = CreateDriver().RunGenerators(compilation).GetRunResult();
