@@ -164,7 +164,35 @@ public partial class SQLiteDatabaseTransaction : DatabaseTransaction, ISyncTrans
         return true;
     }
 
-    void ISyncTransactionCompletionResource.CloseConnection() => dbConnection?.Close();
-    void ISyncTransactionCompletionResource.DisposeConnection() { if (nativeResource is { } resource) resource.DisposeConnection(); else dbConnection?.Dispose(); }
+    // Microsoft.Data.Sqlite can detach a failed rollback while the native transaction
+    // is still active (dotnet/efcore#39082). Clear this pool before the handle can
+    // be lent to another owner. Open siblings remain usable until they close.
+    private static void ClearPoolIfTransactionActive(IDbConnection? connection)
+    {
+        if (connection is not SqliteConnection { State: ConnectionState.Open } sqlite) return;
+        if (sqlite.Handle is not { IsClosed: false, IsInvalid: false } handle ||
+            SQLitePCL.raw.sqlite3_get_autocommit(handle) == 0)
+            SqliteConnection.ClearPool(sqlite);
+    }
+
+    void ISyncTransactionCompletionResource.CloseConnection()
+    {
+        // Synchronous completion closes the connection before disposing the transaction.
+        ClearPoolIfTransactionActive(dbConnection);
+        dbConnection?.Close();
+    }
+
+    void ISyncTransactionCompletionResource.DisposeConnection()
+    {
+        if (nativeResource is { } resource) resource.DisposeConnection();
+        else DisposeNativeConnection(dbConnection);
+    }
+
+    private static void DisposeNativeConnection(IDbConnection? connection)
+    {
+        ClearPoolIfTransactionActive(connection);
+        connection?.Dispose();
+    }
+
     void ISyncTransactionCompletionResource.DisposeTransaction() { if (nativeResource is { } resource) resource.DisposeTransaction(); else DbTransaction?.Dispose(); }
 }

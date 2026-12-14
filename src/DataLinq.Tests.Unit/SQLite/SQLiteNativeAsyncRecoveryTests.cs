@@ -112,10 +112,8 @@ public sealed class SQLiteNativeAsyncRecoveryTests
                 await Assert.That(cleanup.Stage).IsEqualTo(ExecutionFailureStage.Cleanup);
                 await Assert.That(cleanup.Operation).IsEqualTo(ExecutionOperationKind.Dispose);
                 await Assert.That(cleanup.Cause).IsEqualTo(ExecutionFailureCause.ProviderError);
-                // Closed verifies independent ADO cleanup, not pooled-handle
-                // integrity. The separate raw-driver rollback-denial probe
-                // records 10.0.11's unsafe file-pool reuse; acceptance stays open.
                 await Assert.That(connection!.State).IsEqualTo(ConnectionState.Closed);
+                await AssertCleanCheckout(fixture.Provider.ConnectionString);
                 await Assert.That(transaction.IsDisposed).IsTrue();
                 await Assert.That(clock.Created).IsEqualTo(1);
                 await Assert.That(clock.Timer!.IsDisposed).IsTrue();
@@ -150,6 +148,123 @@ public sealed class SQLiteNativeAsyncRecoveryTests
         await Assert.That(policy.Commits).IsEqualTo(1);
         await Assert.That(policy.Rollbacks).IsEqualTo(1);
         await Assert.That(fixture.Provider.DatabaseAccess.ExecuteScalar<long>("SELECT COUNT(*) FROM items")).IsEqualTo(1L);
+    }
+
+    [Test]
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task RejectedStandaloneRollbackCannotLeakToNextBorrower(bool useAsync, bool explicitRollback)
+    {
+        using var fixture = new Fixture(memory: false);
+        using var transaction = fixture.Provider.GetNewDatabaseTransaction(TransactionType.ReadAndWrite);
+        transaction.ExecuteNonQuery("INSERT INTO items VALUES (2)");
+        var connection = (SqliteConnection)transaction.DbTransaction!.Connection!;
+        var handle = connection.Handle!;
+        // Clearing after Close returns would let a concurrent borrower win the race.
+        var retiredAtClose = false;
+        connection.StateChange += (_, change) =>
+        {
+            if (change.CurrentState == ConnectionState.Closed) retiredAtClose = handle.IsClosed;
+        };
+        var policy = new CompletionPolicy("ROLLBACK");
+        policy.Install(connection);
+
+        var failure = await Assert.That(async () =>
+        {
+            if (explicitRollback)
+            {
+                if (useAsync) await transaction.RollbackAsync();
+                else transaction.Rollback();
+            }
+            else if (useAsync) await transaction.DisposeAsync();
+            else transaction.Dispose();
+        }).Throws<SqliteException>();
+        if (useAsync) await transaction.DisposeAsync();
+        else transaction.Dispose();
+
+        await Assert.That(failure!.SqliteErrorCode).IsEqualTo(raw.SQLITE_AUTH);
+        await Assert.That(ExecutionFailureContexts.Get(failure)!.Completion).IsEqualTo(ExecutionCompletion.Unknown);
+        await Assert.That(policy.Rollbacks).IsEqualTo(1);
+        await AssertCleanCheckout(fixture.Provider.ConnectionString);
+        await Assert.That(retiredAtClose).IsTrue();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task AttachedRollbackFailureProtectsItsOwnPoolAndKeepsOtherBorrowersUsable(bool useAsync)
+    {
+        using var fixture = new Fixture(memory: false);
+        var provider = fixture.Provider;
+        // A different connection string for the same file has a separate pool.
+        using var other = new SqliteConnection(provider.ConnectionString);
+        other.Open();
+        var otherHandle = other.Handle;
+        other.Close();
+        var attachedString = new SqliteConnectionStringBuilder(provider.ConnectionString) { DefaultTimeout = 5 }.ConnectionString;
+        using var attached = new SqliteConnection(attachedString);
+        try
+        {
+            using var sibling = new SqliteConnection(attachedString);
+            sibling.Open();
+            attached.Open();
+            using var transaction = provider.AttachTransaction(attached.BeginTransaction());
+            transaction.DatabaseAccess.ExecuteNonQuery("INSERT INTO items VALUES (2)");
+            var policy = new CompletionPolicy("ROLLBACK");
+            policy.Install(attached);
+            var failure = await Assert.That(async () =>
+            {
+                if (useAsync) await transaction.DisposeAsync();
+                else transaction.Dispose();
+            }).Throws<SqliteException>();
+
+            await Assert.That(failure!.SqliteErrorCode).IsEqualTo(raw.SQLITE_AUTH);
+            await Assert.That(policy.Rollbacks).IsEqualTo(1);
+            await AssertCleanCheckout(attachedString);
+            using var read = new SqliteCommand("SELECT COUNT(*) FROM items", sibling);
+            await Assert.That((long)read.ExecuteScalar()!).IsEqualTo(1L);
+            other.Open();
+            await Assert.That(other.Handle).IsSameReferenceAs(otherHandle);
+        }
+        finally { SqliteConnection.ClearPool(attached); }
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task SuccessfulCompletionKeepsFileConnectionPooled(bool commit)
+    {
+        using var fixture = new Fixture(memory: false);
+        using var transaction = fixture.NewTransaction();
+        transaction.DatabaseAccess.ExecuteNonQuery("INSERT INTO items VALUES (2)");
+        var handle = ((SqliteConnection)transaction.DatabaseAccess.DbTransaction!.Connection!).Handle;
+        if (commit) transaction.Commit();
+        else await transaction.RollbackAsync();
+        await transaction.DisposeAsync();
+
+        using var next = new SqliteConnection(fixture.Provider.ConnectionString);
+        next.Open();
+        await Assert.That(next.Handle).IsSameReferenceAs(handle);
+        using var read = new SqliteCommand("SELECT COUNT(*) FROM items", next);
+        await Assert.That((long)read.ExecuteScalar()!).IsEqualTo(commit ? 2L : 1L);
+    }
+
+    private static async Task AssertCleanCheckout(string connectionString)
+    {
+        // Check the actual pool before teardown. A closed ADO connection alone
+        // cannot tell us whether the driver returned a live native transaction.
+        using var next = new SqliteConnection(connectionString);
+        next.Open();
+        using var read = new SqliteCommand("SELECT COUNT(*) FROM items", next);
+        await Assert.That((long)read.ExecuteScalar()!).IsEqualTo(1L);
+        await Assert.That(raw.sqlite3_get_autocommit(next.Handle!)).IsEqualTo(1);
+        using var fresh = next.BeginTransaction();
+        using var write = new SqliteCommand("INSERT INTO items VALUES (3)", next, fresh);
+        await Assert.That(write.ExecuteNonQuery()).IsEqualTo(1);
+        fresh.Rollback();
+        await Assert.That((long)read.ExecuteScalar()!).IsEqualTo(1L);
     }
 
     // Reject only the selected completion at the real engine prepare boundary.

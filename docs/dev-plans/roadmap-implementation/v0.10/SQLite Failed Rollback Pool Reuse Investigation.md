@@ -1,5 +1,5 @@
 > [!WARNING]
-> The upstream fix is merged; DataLinq adoption and affected verification remain open. The DataLinq diagnostic correction does not repair this driver behavior in the pinned 10.0.11 package or establish safe pool reuse after a failed SQLite rollback.
+> The upstream fix is merged. DataLinq 0.10 adds a transaction cleanup safeguard under [#273](https://github.com/bazer/DataLinq/issues/273). The standalone reproducer below exercises the driver directly and bypasses that safeguard. Official package adoption and release verification remain open.
 
 # SQLite Failed Rollback Pool Reuse Investigation
 
@@ -45,9 +45,11 @@ In the pinned driver's [SqliteTransaction](https://github.com/dotnet/efcore/blob
 
 [Native recovery tests](../../../../src/DataLinq.Tests.Unit/SQLite/SQLiteNativeAsyncRecoveryTests.cs) now verify file/memory commit rejection and original-error preservation through an expired independent recovery budget plus actual native disposal failure. A separate DataLinq defect classified the disposal exception as Unknown. The resource boundary now records ProviderError while retaining current nested diagnostics, original exceptions, cleanup ordering and the outer coordinator's Unknown outcome. Once-only cleanup and connection disposal are still attempted independently.
 
-Those four TUnit cases cover six scenarios. They deliberately do not assert that a Closed connection proves safe file-pool reuse. Their isolated fixture clears its pool only at teardown. The diagnostic fix must not be described as resolution of this investigation.
+### 0.10 adapter safeguard
 
-Safe pooled cleanup after this failure still requires adoption and verification of the accepted upstream correction. The [accepted continuation](SQLite%20Pool%20Ownership%20Investigation.md#accepted-w2-continuation) does not authorize a DataLinq pooling workaround, unofficial driver or automatic retry. The user subsequently authorized the focused upstream fix and its issue/PR submission. The merged patch ensures a handle with an unsettled transaction cannot be lent to another owner, preserves the original failure, and tests direct rollback and disposal. DataLinq's production pool policy remains unchanged; any mitigation there needs separate review of its pool-wide effects and cost. W2's native cleanup acceptance remains open.
+The [SQLite transaction adapter](../../../../src/DataLinq.SQLite/SQLiteDatabaseTransaction.cs) checks native autocommit before synchronous close and [resource disposal](../../../../src/DataLinq.SQLite/SQLiteDatabaseTransaction.Resource.cs). If the transaction is still active, clearing the pool while the connection is open prevents reuse. The check covers both an explicit rollback failure and a failure during native disposal after the recovery budget expires. It leaves the original failure and completion outcome intact.
+
+The driver exposes pool-wide clearing. Idle siblings are discarded and open siblings retire when returned. The tests verify a clean checkout and a fresh write before teardown, continued use of an open sibling, reuse in another pool and ordinary reuse after successful completion. The upstream fix can retire just the affected handle. Revisit the safeguard once all supported driver versions pass the standalone probe. Keep the [concurrent ownership investigation](SQLite%20Pool%20Ownership%20Investigation.md) and its release checks separate.
 
 ## Evidence Identity
 
