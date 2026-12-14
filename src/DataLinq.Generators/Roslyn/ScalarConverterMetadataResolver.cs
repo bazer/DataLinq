@@ -453,20 +453,9 @@ internal static class ScalarConverterMetadataResolver
             return new CsTypeDeclaration($"{elementType.Name}[]", elementType.Namespace, ModelCsType.Class);
         }
 
-        var modelType = type.TypeKind switch
-        {
-            TypeKind.Class => ModelCsType.Class,
-            TypeKind.Interface => ModelCsType.Interface,
-            TypeKind.Enum => ModelCsType.Enum,
-            TypeKind.Struct when type.SpecialType != SpecialType.None => ModelCsType.Primitive,
-            TypeKind.Struct => ModelCsType.Struct,
-            TypeKind.Pointer or TypeKind.FunctionPointer => ModelCsType.Pointer,
-            _ => ModelCsType.Class
-        };
-
         var name = GetNestedTypeName(type);
         var namespaceName = type.ContainingNamespace?.ToDisplayString() ?? string.Empty;
-        return new CsTypeDeclaration(name, namespaceName, modelType);
+        return new CsTypeDeclaration(name, namespaceName, SourceModelSyntaxResolver.GetModelCsType(type));
     }
 
     private static string GetNestedTypeName(ITypeSymbol type)

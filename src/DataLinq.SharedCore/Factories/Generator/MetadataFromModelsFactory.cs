@@ -26,6 +26,9 @@ public class MetadataFromInterfacesFactoryOptions
     public Encoding FileEncoding { get; set; } = new UTF8Encoding(false);
     public bool RemoveInterfacePrefix { get; set; } = true;
     public bool AllowMissingTableModels { get; set; }
+    internal FilePropertyResolver? ResolveFileProperty { get; set; }
+    internal Func<SyntaxTree, SemanticModel>? GetFileSemanticModel { get; set; }
+    internal IReadOnlyDictionary<PropertyDeclarationSyntax, ResolvedPropertyAliases>? PropertyAliases { get; set; }
     public Func<AttributeSyntax, TypeAttribute?>? TypeAttributeResolver { get; set; }
 }
 
@@ -46,6 +49,9 @@ public class MetadataFromModelsFactory
     {
         var syntaxParser = new SyntaxParser(modelSyntaxes, enumSyntaxes)
         {
+            ResolveFileProperty = options.ResolveFileProperty,
+            GetFileSemanticModel = options.GetFileSemanticModel,
+            PropertyAliases = options.PropertyAliases,
             TypeAttributeResolver = options.TypeAttributeResolver
         };
 

@@ -100,14 +100,14 @@ internal sealed class ModelDeclarationInputComparer : IEqualityComparer<ModelDec
     public static ModelDeclarationInputComparer Instance { get; } = new();
 
     public bool Equals(ModelDeclarationInput x, ModelDeclarationInput y)
-        => x.Snapshot.Equals(y.Snapshot) && x.TypeAttributeSignature.SequenceEqual(y.TypeAttributeSignature, StringComparer.Ordinal);
+        => x.Snapshot.Equals(y.Snapshot) && x.SemanticSignature.SequenceEqual(y.SemanticSignature, StringComparer.Ordinal);
 
     public int GetHashCode(ModelDeclarationInput obj)
     {
         unchecked
         {
             var hash = obj.Snapshot.GetHashCode();
-            foreach (var value in obj.TypeAttributeSignature)
+            foreach (var value in obj.SemanticSignature)
                 hash = hash * 31 + StringComparer.Ordinal.GetHashCode(value);
             return hash;
         }
@@ -205,23 +205,27 @@ internal readonly struct EnumDeclarationInput
 internal readonly struct ModelDeclarationInput
 {
     public ModelDeclarationInput(TypeDeclarationSyntax syntax, ModelDeclarationSnapshot snapshot)
-        : this(syntax, snapshot, ImmutableDictionary<AttributeSyntax, TypeAttribute>.Empty, ImmutableArray<string>.Empty)
+        : this(syntax, snapshot, ImmutableDictionary<AttributeSyntax, TypeAttribute>.Empty,
+            ImmutableDictionary<PropertyDeclarationSyntax, ResolvedPropertyAliases>.Empty, ImmutableArray<string>.Empty)
     {
     }
 
     private ModelDeclarationInput(TypeDeclarationSyntax syntax, ModelDeclarationSnapshot snapshot,
-        IReadOnlyDictionary<AttributeSyntax, TypeAttribute> typeAttributes, ImmutableArray<string> typeAttributeSignature)
+        IReadOnlyDictionary<AttributeSyntax, TypeAttribute> typeAttributes,
+        IReadOnlyDictionary<PropertyDeclarationSyntax, ResolvedPropertyAliases> aliases, ImmutableArray<string> semanticSignature)
     {
         Syntax = syntax;
         Snapshot = snapshot;
         TypeAttributes = typeAttributes;
-        TypeAttributeSignature = typeAttributeSignature;
+        Aliases = aliases;
+        SemanticSignature = semanticSignature;
     }
 
     public TypeDeclarationSyntax Syntax { get; }
     public ModelDeclarationSnapshot Snapshot { get; }
     public IReadOnlyDictionary<AttributeSyntax, TypeAttribute> TypeAttributes { get; }
-    public ImmutableArray<string> TypeAttributeSignature { get; }
+    public IReadOnlyDictionary<PropertyDeclarationSyntax, ResolvedPropertyAliases> Aliases { get; }
+    public ImmutableArray<string> SemanticSignature { get; }
 
     public static ModelDeclarationInput Create(TypeDeclarationSyntax syntax)
         => new(syntax, ModelDeclarationSnapshot.Create(syntax));
@@ -240,7 +244,22 @@ internal readonly struct ModelDeclarationInput
             signature.Add(value.Decimals?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "<null>");
             signature.Add(value.Signed?.ToString() ?? "<null>");
         }
-        return new(syntax, ModelDeclarationSnapshot.Create(syntax), attributes, signature.ToImmutable());
+        var aliases = PropertyAliasResolver.Resolve(syntax, semanticModel, cancellationToken);
+        signature.Add("/type-attributes");
+        foreach (var item in aliases.OrderBy(static item => item.Key.SpanStart))
+        {
+            var value = item.Value;
+            signature.Add(item.Key.Identifier.ValueText);
+            signature.Add(value.DeclarationName ?? "");
+            signature.Add(value.EnumDeclarationName ?? "");
+            signature.Add(value.Type?.ModelCsType.ToString() ?? "");
+            signature.Add(value.IsNullable.ToString());
+            signature.Add(value.IsReferenceType.ToString());
+            signature.Add(value.DefaultExpression ?? "");
+            signature.Add(value.DefaultValue?.GetType().FullName ?? "");
+            signature.Add(Convert.ToString(value.DefaultValue, System.Globalization.CultureInfo.InvariantCulture) ?? "");
+        }
+        return new(syntax, ModelDeclarationSnapshot.Create(syntax), attributes, aliases, signature.ToImmutable());
     }
 }
 
@@ -323,6 +342,7 @@ internal readonly struct ModelDeclarationSnapshot : IEquatable<ModelDeclarationS
             _ => Enumerable.Empty<UsingDirectiveSyntax>()
         });
         return string.Join("\n", imports.Select(static item => item.WithoutTrivia().NormalizeWhitespace().ToFullString()))
+            + (syntax is EnumDeclarationSyntax declaration ? "\n" + SyntaxParser.GetEnumDeclarationIdentity(declaration) : "")
             + "\n" + syntax.WithoutTrivia().NormalizeWhitespace().ToFullString();
     }
 

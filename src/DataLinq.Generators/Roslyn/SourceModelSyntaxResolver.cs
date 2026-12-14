@@ -54,6 +54,17 @@ internal static class SourceModelSyntaxResolver
         return true;
     }
 
+    internal static ModelCsType GetModelCsType(ITypeSymbol type) => type.TypeKind switch
+    {
+        TypeKind.Class => ModelCsType.Class,
+        TypeKind.Interface => ModelCsType.Interface,
+        TypeKind.Enum => ModelCsType.Enum,
+        TypeKind.Struct when type.SpecialType != SpecialType.None => ModelCsType.Primitive,
+        TypeKind.Struct => ModelCsType.Struct,
+        TypeKind.Pointer or TypeKind.FunctionPointer => ModelCsType.Pointer,
+        _ => ModelCsType.Class
+    };
+
     public static bool TryGetRuntimeTypeName(
         ValueProperty property,
         Compilation compilation,

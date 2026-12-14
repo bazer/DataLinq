@@ -17,6 +17,7 @@ public class GeneratorFileFactoryOptions
     public bool UseFileScopedNamespaces { get; set; } = false;
     public bool UseNullableReferenceTypes { get; set; } = true;
     public bool SeparateTablesAndViews { get; set; } = false;
+    internal IReadOnlyDictionary<ValueProperty, ResolvedPropertyAliases> PropertyAliases { get; set; } = new Dictionary<ValueProperty, ResolvedPropertyAliases>();
     public IReadOnlyDictionary<ValueProperty, string> RuntimeValuePropertyTypeNames { get; set; } = new Dictionary<ValueProperty, string>();
     public IReadOnlyCollection<ValueProperty> SuppressedDefaultValueProperties { get; set; } = [];
     public IReadOnlyDictionary<ValueProperty, object> ResolvedEnumDefaultValues { get; set; } = new Dictionary<ValueProperty, object>();
@@ -719,8 +720,8 @@ public class GeneratorFileFactory
         uint uintValue => $"{uintValue.ToString(CultureInfo.InvariantCulture)}U",
         long longValue => FormatLong(longValue),
         ulong ulongValue => $"{ulongValue.ToString(CultureInfo.InvariantCulture)}UL",
-        float floatValue => $"{floatValue.ToString("R", CultureInfo.InvariantCulture)}F",
-        double doubleValue => $"{doubleValue.ToString("R", CultureInfo.InvariantCulture)}D",
+        float floatValue => CSharpLiteralFormatter.FormatSingle(floatValue),
+        double doubleValue => CSharpLiteralFormatter.FormatDouble(doubleValue),
         decimal decimalValue => $"{decimalValue.ToString(CultureInfo.InvariantCulture)}M",
         DateTime dateTime => $"new global::System.DateTime({dateTime.Ticks.ToString(CultureInfo.InvariantCulture)}L, global::System.DateTimeKind.{dateTime.Kind})",
         DateTimeOffset dateTimeOffset => $"new global::System.DateTimeOffset({dateTimeOffset.Ticks.ToString(CultureInfo.InvariantCulture)}L, global::System.TimeSpan.FromTicks({dateTimeOffset.Offset.Ticks.ToString(CultureInfo.InvariantCulture)}L))",
@@ -852,14 +853,10 @@ public class GeneratorFileFactory
 
         foreach (var valueProperty in valueProps)
         {
-            var prefix = valueProperty.EnumProperty != null && valueProperty.EnumProperty.Value.DeclaredInClass
-                ? $"{model.CsType.Name}."
-                : "";
-
             foreach (var row in FormatSummaryXmlDocs(GetDocumentationComment(valueProperty.Attributes), $"{namespaceTab}{tab}"))
                 yield return row;
 
-            yield return $"{namespaceTab}{tab}{prefix}{valueProperty.CsType.Name}{GetInterfacePropertyNullable(valueProperty)} {valueProperty.PropertyName} {{ get; }}";
+            yield return $"{namespaceTab}{tab}{GetCsTypeName(valueProperty)}{GetInterfacePropertyNullable(valueProperty)} {valueProperty.PropertyName} {{ get; }}";
         }
 
         if (model.Table.Type == TableType.Table)
@@ -912,7 +909,7 @@ public class GeneratorFileFactory
 
         foreach (var relation in model.RelationProperties.Values.Where(x => x.RelationPart.Type == RelationPartType.ForeignKey))
         {
-            var target = relation.RelationPart.GetOtherSide().ColumnIndex.Table.Model.CsType.Name;
+            var target = GetRelatedModelTypeName(relation);
             var nullable = Options.UseNullableReferenceTypes && relation.CsNullable ? "?" : "";
             var modifier = Options.AsyncNavigationOverrides.Contains(relation) ? "override" : "virtual";
             yield return $"{namespaceTab}{tab}/// <summary>Asynchronously resolves the {relation.PropertyName} reference using this model's source and shared relation state.</summary>";
@@ -943,7 +940,7 @@ public class GeneratorFileFactory
                     .ToList();
 
                 var keyString = primaryKeys
-                    .Select(x => $"{x.CsType.Name} {x.PropertyName.ToCamelCase()}")
+                    .Select(x => $"{GetCsTypeName(x)} {x.PropertyName.ToCamelCase()}")
                     .ToJoinedString(", ");
 
                 var keyValues = primaryKeys
@@ -951,13 +948,13 @@ public class GeneratorFileFactory
                     .ToJoinedString(", ");
 
                 var keyTypeName = primaryKeys.Count == 1
-                    ? primaryKeys[0].CsType.Name
+                    ? GetCsTypeName(primaryKeys[0])
                     : "DataLinqPrimaryKey";
 
                 if (primaryKeys.Count > 1)
                 {
                     var keyTypeParameters = primaryKeys
-                        .Select(x => $"{x.CsType.Name} {x.PropertyName.ToCamelCase()}")
+                        .Select(x => $"{GetCsTypeName(x)} {x.PropertyName.ToCamelCase()}")
                         .ToJoinedString(", ");
 
                     yield return $"{namespaceTab}{tab}internal readonly record struct {keyTypeName}({keyTypeParameters}) : IProviderKey";
@@ -974,7 +971,7 @@ public class GeneratorFileFactory
                     yield return $"{namespaceTab}{tab}{tab}" + "{";
                     yield return $"{namespaceTab}{tab}{tab}{tab}if (key.ValueCount == {primaryKeys.Count.ToString(CultureInfo.InvariantCulture)}";
                     for (var i = 0; i < primaryKeys.Count; i++)
-                        yield return $"{namespaceTab}{tab}{tab}{tab}    && key.GetValue({i.ToString(CultureInfo.InvariantCulture)}) is {primaryKeys[i].CsType.Name} {primaryKeys[i].PropertyName.ToCamelCase()}";
+                        yield return $"{namespaceTab}{tab}{tab}{tab}    && key.GetValue({i.ToString(CultureInfo.InvariantCulture)}) is {GetCsTypeName(primaryKeys[i])} {primaryKeys[i].PropertyName.ToCamelCase()}";
                     yield return $"{namespaceTab}{tab}{tab}{tab})";
                     yield return $"{namespaceTab}{tab}{tab}{tab}" + "{";
                     yield return $"{namespaceTab}{tab}{tab}{tab}{tab}providerKey = new {keyTypeName}({keyValues});";
@@ -992,7 +989,7 @@ public class GeneratorFileFactory
                 yield return $"{namespaceTab}{tab}" + "{";
                 yield return $"{namespaceTab}{tab}{tab}if (rowData is not null";
                 for (var i = 0; i < primaryKeys.Count; i++)
-                    yield return $"{namespaceTab}{tab}{tab}{tab}&& rowData.GetValue({GetGeneratedColumnIndexName(primaryKeys[i])}) is {primaryKeys[i].CsType.Name} {primaryKeys[i].PropertyName.ToCamelCase()}";
+                    yield return $"{namespaceTab}{tab}{tab}{tab}&& rowData.GetValue({GetGeneratedColumnIndexName(primaryKeys[i])}) is {GetCsTypeName(primaryKeys[i])} {primaryKeys[i].PropertyName.ToCamelCase()}";
                 yield return $"{namespaceTab}{tab}{tab}{tab})";
                 yield return $"{namespaceTab}{tab}{tab}" + "{";
                 var providerKeyExpression = primaryKeys.Count == 1
@@ -1011,7 +1008,7 @@ public class GeneratorFileFactory
                 yield return $"{namespaceTab}{tab}" + "{";
                 yield return $"{namespaceTab}{tab}{tab}if (primaryKeyOrdinals.Count == {primaryKeys.Count.ToString(CultureInfo.InvariantCulture)}";
                 for (var i = 0; i < primaryKeys.Count; i++)
-                    yield return $"{namespaceTab}{tab}{tab}{tab}&& reader.GetValue<{primaryKeys[i].CsType.Name}>({GetGeneratedColumnHandleName(primaryKeys[i])}, primaryKeyOrdinals[{i.ToString(CultureInfo.InvariantCulture)}]) is {primaryKeys[i].CsType.Name} {primaryKeys[i].PropertyName.ToCamelCase()}";
+                    yield return $"{namespaceTab}{tab}{tab}{tab}&& reader.GetValue<{GetCsTypeName(primaryKeys[i])}>({GetGeneratedColumnHandleName(primaryKeys[i])}, primaryKeyOrdinals[{i.ToString(CultureInfo.InvariantCulture)}]) is {GetCsTypeName(primaryKeys[i])} {primaryKeys[i].PropertyName.ToCamelCase()}";
                 yield return $"{namespaceTab}{tab}{tab}{tab})";
                 yield return $"{namespaceTab}{tab}{tab}" + "{";
                 yield return $"{namespaceTab}{tab}{tab}{tab}providerKey = {providerKeyExpression};";
@@ -1027,7 +1024,7 @@ public class GeneratorFileFactory
                 yield return $"{namespaceTab}{tab}" + "{";
                 yield return $"{namespaceTab}{tab}{tab}if (key.ValueCount == {primaryKeys.Count.ToString(CultureInfo.InvariantCulture)}";
                 for (var i = 0; i < primaryKeys.Count; i++)
-                    yield return $"{namespaceTab}{tab}{tab}{tab}&& key.GetValue({i.ToString(CultureInfo.InvariantCulture)}) is {primaryKeys[i].CsType.Name} {primaryKeys[i].PropertyName.ToCamelCase()}";
+                    yield return $"{namespaceTab}{tab}{tab}{tab}&& key.GetValue({i.ToString(CultureInfo.InvariantCulture)}) is {GetCsTypeName(primaryKeys[i])} {primaryKeys[i].PropertyName.ToCamelCase()}";
                 yield return $"{namespaceTab}{tab}{tab}{tab})";
                 yield return $"{namespaceTab}{tab}{tab}" + "{";
                 yield return $"{namespaceTab}{tab}{tab}{tab}providerKey = {providerKeyExpression};";
@@ -1043,7 +1040,7 @@ public class GeneratorFileFactory
                 yield return $"{namespaceTab}{tab}" + "{";
                 yield return $"{namespaceTab}{tab}{tab}if (model is not null";
                 for (var i = 0; i < primaryKeys.Count; i++)
-                    yield return $"{namespaceTab}{tab}{tab}{tab}&& model[{GetGeneratedColumnHandleName(primaryKeys[i])}] is {primaryKeys[i].CsType.Name} {primaryKeys[i].PropertyName.ToCamelCase()}";
+                    yield return $"{namespaceTab}{tab}{tab}{tab}&& model[{GetGeneratedColumnHandleName(primaryKeys[i])}] is {GetCsTypeName(primaryKeys[i])} {primaryKeys[i].PropertyName.ToCamelCase()}";
                 yield return $"{namespaceTab}{tab}{tab}{tab})";
                 yield return $"{namespaceTab}{tab}{tab}" + "{";
                 yield return $"{namespaceTab}{tab}{tab}{tab}providerKey = {providerKeyExpression};";
@@ -1164,7 +1161,7 @@ public class GeneratorFileFactory
                     .Select(c => c.ValueProperty)
                     .ToList();
                 var keyString = primaryKeys
-                    .Select(x => $"{x.CsType.Name} {x.PropertyName.ToCamelCase()}")
+                    .Select(x => $"{GetCsTypeName(x)} {x.PropertyName.ToCamelCase()}")
                     .ToJoinedString(", ");
                 var keyValues = primaryKeys
                     .Select(x => x.PropertyName.ToCamelCase())
@@ -1297,7 +1294,7 @@ public class GeneratorFileFactory
 
         foreach (var relationProperty in relationProps)
         {
-            var otherPart = relationProperty.RelationPart.GetOtherSide();
+            var target = GetRelatedModelTypeName(relationProperty);
 
             if (relationProperty.RelationPart.Type == RelationPartType.ForeignKey)
             {
@@ -1309,20 +1306,20 @@ public class GeneratorFileFactory
                     ? ""
                     : $" ?? throw new global::System.InvalidOperationException({missingMessage})";
 
-                yield return $"{namespaceTab}{tab}private IImmutableForeignKey<{otherPart.ColumnIndex.Table.Model.CsType.Name}>{GetUseNullableReferenceTypes()} _{relationProperty.PropertyName};";
-                yield return $"{namespaceTab}{tab}public override {otherPart.ColumnIndex.Table.Model.CsType.Name}{nullableChar} {relationProperty.PropertyName} => (_{relationProperty.PropertyName} ??= {GetImmutableForeignKeyExpression(relationProperty, otherPart.ColumnIndex.Table.Model.CsType.Name)}).Value{expressionSuffix};";
-                yield return $"{namespaceTab}{tab}public override async global::System.Threading.Tasks.ValueTask<{otherPart.ColumnIndex.Table.Model.CsType.Name}{nullableChar}> {relationProperty.PropertyName}Async(global::System.Threading.CancellationToken cancellationToken = default)";
+                yield return $"{namespaceTab}{tab}private IImmutableForeignKey<{target}>{GetUseNullableReferenceTypes()} _{relationProperty.PropertyName};";
+                yield return $"{namespaceTab}{tab}public override {target}{nullableChar} {relationProperty.PropertyName} => (_{relationProperty.PropertyName} ??= {GetImmutableForeignKeyExpression(relationProperty, target)}).Value{expressionSuffix};";
+                yield return $"{namespaceTab}{tab}public override async global::System.Threading.Tasks.ValueTask<{target}{nullableChar}> {relationProperty.PropertyName}Async(global::System.Threading.CancellationToken cancellationToken = default)";
                 yield return $"{namespaceTab}{tab}{{";
-                yield return $"{namespaceTab}{tab}{tab}var reference = _{relationProperty.PropertyName} ??= {GetImmutableForeignKeyExpression(relationProperty, otherPart.ColumnIndex.Table.Model.CsType.Name)};";
-                yield return $"{namespaceTab}{tab}{tab}if (reference is not global::DataLinq.Instances.IAsyncImmutableForeignKey<{otherPart.ColumnIndex.Table.Model.CsType.Name}> asyncReference)";
+                yield return $"{namespaceTab}{tab}{tab}var reference = _{relationProperty.PropertyName} ??= {GetImmutableForeignKeyExpression(relationProperty, target)};";
+                yield return $"{namespaceTab}{tab}{tab}if (reference is not global::DataLinq.Instances.IAsyncImmutableForeignKey<{target}> asyncReference)";
                 yield return $"{namespaceTab}{tab}{tab}{tab}throw new global::System.NotSupportedException(\"This reference does not implement asynchronous loading.\");";
                 yield return $"{namespaceTab}{tab}{tab}return (await asyncReference.GetAsync(cancellationToken).ConfigureAwait(false)){expressionSuffix};";
                 yield return $"{namespaceTab}{tab}}}";
             }
             else
             {
-                yield return $"{namespaceTab}{tab}private IImmutableRelation<{otherPart.ColumnIndex.Table.Model.CsType.Name}>{GetUseNullableReferenceTypes()} _{relationProperty.PropertyName};";
-                yield return $"{namespaceTab}{tab}public override IImmutableRelation<{otherPart.ColumnIndex.Table.Model.CsType.Name}> {relationProperty.PropertyName} => _{relationProperty.PropertyName} ??= {GetImmutableRelationExpression(relationProperty, otherPart.ColumnIndex.Table.Model.CsType.Name)};";
+                yield return $"{namespaceTab}{tab}private IImmutableRelation<{target}>{GetUseNullableReferenceTypes()} _{relationProperty.PropertyName};";
+                yield return $"{namespaceTab}{tab}public override IImmutableRelation<{target}> {relationProperty.PropertyName} => _{relationProperty.PropertyName} ??= {GetImmutableRelationExpression(relationProperty, target)};";
             }
 
             yield return $"";
@@ -1341,6 +1338,12 @@ public class GeneratorFileFactory
             : $"{model.CsType.Namespace}.{model.CsType.Name}";
 
         return Options.ReadSourceConstructorModelTypeNames.Contains(fullModelTypeName, StringComparer.Ordinal);
+    }
+
+    private static string GetRelatedModelTypeName(RelationProperty relation)
+    {
+        var target = relation.RelationPart.GetOtherSide().ColumnIndex.Table.Model.CsType;
+        return target.Namespace == relation.Model.CsType.Namespace ? target.Name : GetGlobalTypeName(target);
     }
 
     private string GetImmutableRelationExpression(RelationProperty relationProperty, string relatedModelName)
@@ -1421,7 +1424,10 @@ public class GeneratorFileFactory
         yield return $"{namespaceTab}{tab}" + "{";
 
         foreach (var v in defaultProps)
-            yield return $"{namespaceTab}{tab}{tab}this.{v.PropertyName} = {v.GetDefaultValueCode()};";
+        {
+            Options.PropertyAliases.TryGetValue(v, out var aliases);
+            yield return $"{namespaceTab}{tab}{tab}this.{v.PropertyName} = {aliases.DefaultExpression ?? v.GetDefaultValueCode()};";
+        }
 
         yield return $"{namespaceTab}{tab}" + "}";
 
@@ -1729,6 +1735,9 @@ public class GeneratorFileFactory
 
     private string GetCsTypeName(ValueProperty property)
     {
+        if (Options.PropertyAliases.TryGetValue(property, out var aliases) && aliases.DeclarationName != null)
+            return aliases.DeclarationName;
+
         string name = string.Empty;
 
         if (property.EnumProperty?.DeclaredInClass == true)
@@ -1754,14 +1763,30 @@ public class GeneratorFileFactory
             ? $"global::Mutable{csType.Name}"
             : $"global::{csType.Namespace}.Mutable{csType.Name}";
 
+    private string GetNullableSuffix(ValueProperty property)
+    {
+        // A disabled file still needs Nullable<T> for value types. A reference
+        // annotation here would give CS8669 even though SQL NULL is allowed.
+        if (!Options.UseNullableReferenceTypes)
+        {
+            var isReference = Options.PropertyAliases.TryGetValue(property, out var aliases) && aliases.Type.HasValue
+                ? aliases.IsReferenceType
+                : MetadataTypeConverter.GetType(property.CsType.Name)?.IsValueType == false;
+            if (isReference)
+                return "";
+        }
+
+        return "?";
+    }
+
     private string GetImmutablePropertyNullable(ValueProperty property)
     {
-        return IsImmutablePropertyNullable(property) ? "?" : "";
+        return IsImmutablePropertyNullable(property) ? GetNullableSuffix(property) : "";
     }
 
     private string GetMutablePropertyNullable(ValueProperty property)
     {
-        return IsInterfacePropertyNullable(property) ? "?" : "";
+        return IsInterfacePropertyNullable(property) ? GetNullableSuffix(property) : "";
     }
 
     private string GetMutablePropertyRequired(ValueProperty property)
@@ -1776,7 +1801,7 @@ public class GeneratorFileFactory
 
     private string GetInterfacePropertyNullable(ValueProperty property)
     {
-        return IsInterfacePropertyNullable(property) ? "?" : "";
+        return IsInterfacePropertyNullable(property) ? GetNullableSuffix(property) : "";
     }
 
     private bool IsInterfacePropertyNullable(ValueProperty property)

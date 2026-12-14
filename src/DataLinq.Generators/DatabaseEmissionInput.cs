@@ -82,7 +82,7 @@ internal sealed class DatabaseEmissionInput
             if (dependencies.Contains((declaration.Snapshot.Namespace, declaration.Snapshot.Name)))
             {
                 AddSnapshot(declaration.Snapshot);
-                foreach (var value in declaration.TypeAttributeSignature)
+                foreach (var value in declaration.SemanticSignature)
                     Add(value);
             }
         }

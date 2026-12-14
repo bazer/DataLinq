@@ -31,6 +31,13 @@ public class MetadataFromFileFactoryOptions
 
 public class MetadataFromFileFactory
 {
+    // The core library lets Roslyn check built-in constants and Nullable<T> without
+    // loading the consumer's project. Bundled hosts may have no assembly path.
+    private static readonly Lazy<MetadataReference[]> CoreReferences = new(() =>
+        File.Exists(typeof(object).Assembly.Location)
+            ? [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)]
+            : []);
+
     private readonly MetadataFromFileFactoryOptions options;
     public Action<string>? Log { get; }
 
@@ -112,6 +119,13 @@ public class MetadataFromFileFactory
             ? ReadExternalProjectEnumSyntaxTrees(srcPaths, parsedFilePaths).ToList()
             : [];
 
+        // A file containing only a global using will disappear from both declaration lists.
+        // External enum context is not part of the supplied model files.
+        var globalAliases = trees.SelectMany(tree => tree.GetCompilationUnitRoot().Usings)
+            .Where(directive => directive.GlobalKeyword.IsKind(SyntaxKind.GlobalKeyword) && directive.Alias != null)
+            .ToArray();
+        // Bind aliases, enum declarations and member defaults only when needed.
+        var declarations = new Lazy<CSharpCompilation>(() => CSharpCompilation.Create("ModelFiles", trees, CoreReferences.Value));
         var modelSyntaxes = trees
             .Where(x => x.HasCompilationUnitRoot)
             .SelectMany(x => x.GetCompilationUnitRoot().DescendantNodes().OfType<TypeDeclarationSyntax>()
@@ -128,6 +142,8 @@ public class MetadataFromFileFactory
         {
             RemoveInterfacePrefix = options.RemoveInterfacePrefix,
             FileEncoding = options.FileEncoding,
+            ResolveFileProperty = (property, type) => ResolveFileProperty(property, type, globalAliases, enumSyntaxes, declarations),
+            GetFileSemanticModel = tree => declarations.Value.GetSemanticModel(tree),
             AllowMissingTableModels = true
         }, Log);
 
@@ -143,6 +159,174 @@ public class MetadataFromFileFactory
         return models;
         //return ReadSyntaxTrees(modelSyntaxes);
     });
+
+    private static Option<CsTypeDeclaration, IDLOptionFailure> ResolveFileProperty(
+        PropertyDeclarationSyntax property, CsTypeDeclaration type, UsingDirectiveSyntax[] globalAliases,
+        ImmutableArray<EnumDeclarationSyntax> enums, Lazy<CSharpCompilation> declarations)
+    {
+        if (CheckAliases(property, globalAliases, declarations) is { } failure)
+            return failure;
+
+        var syntax = property.Type is NullableTypeSyntax nullable ? nullable.ElementType : property.Type;
+        // A previously qualified enum may now be spelled Byte or Int32. Do not
+        // let the primitive name conversion erase its declaration on the next read.
+        if (syntax is IdentifierNameSyntax simple && simple.Identifier.ValueText != type.Name &&
+            declarations.Value.GetSemanticModel(property.SyntaxTree).GetSymbolInfo(syntax).Symbol is INamedTypeSymbol { TypeKind: TypeKind.Enum } named)
+            return type.MutateName(named.Name);
+        if (syntax is not (QualifiedNameSyntax or AliasQualifiedNameSyntax))
+            return type;
+
+        // The writer uses the simple name for both the declaration and the property.
+        // Never shorten a qualified type just because its last identifier matches.
+        var name = SyntaxParser.GetUnqualifiedTypeName(syntax).TrimStart('@');
+        if (!enums.Any(e => e.Identifier.ValueText == name))
+            return type;
+
+        var model = declarations.Value.GetSemanticModel(property.SyntaxTree);
+        if (model.GetSymbolInfo(syntax).Symbol is INamedTypeSymbol { TypeKind: TypeKind.Enum } symbol &&
+            CanUseSimpleTypeName(model, syntax.SpanStart, symbol) &&
+            symbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is EnumDeclarationSyntax declaration &&
+            (declaration.SyntaxTree != property.SyntaxTree ||
+                declaration.Parent == property.Parent || declaration.Parent == property.Parent?.Parent))
+            return type.MutateName(name);
+
+        if (!enums.Any(e => e.SyntaxTree == property.SyntaxTree && e.Identifier.ValueText == name))
+            return type;
+
+        var owner = property.FirstAncestorOrSelf<TypeDeclarationSyntax>()!.Identifier.ValueText;
+        return SyntaxParser.FailProperty(property.Type, DLFailureType.InvalidModel,
+            $"Property '{owner}.{property.Identifier.ValueText}' uses '{syntax}'. The file-based model reader " +
+            $"cannot safely preserve the enum '{name}' in this file. Resolve the type or move the enum to a separate file before regenerating.");
+    }
+
+    private static bool CanUseSimpleTypeName(SemanticModel model, int position, INamedTypeSymbol symbol)
+    {
+        var simple = SyntaxFactory.IdentifierName(symbol.Name);
+        const SpeculativeBindingOption binding = SpeculativeBindingOption.BindAsTypeOrNamespace;
+        // Alias imports disappear during regeneration, so they cannot supply the short name.
+        return model.GetSpeculativeAliasInfo(position, simple, binding) == null &&
+            SymbolEqualityComparer.Default.Equals(symbol, model.GetSpeculativeSymbolInfo(position, simple, binding).Symbol);
+    }
+
+    private static IDLOptionFailure? CheckAliases(PropertyDeclarationSyntax property,
+        UsingDirectiveSyntax[] globalAliases, Lazy<CSharpCompilation> declarations)
+    {
+        var aliases = property.Ancestors().SelectMany(scope => scope switch
+        {
+            BaseNamespaceDeclarationSyntax ns => ns.Usings.AsEnumerable(),
+            CompilationUnitSyntax unit => unit.Usings.AsEnumerable(),
+            _ => Enumerable.Empty<UsingDirectiveSyntax>()
+        }).Where(directive => directive.Alias != null).Concat(globalAliases).ToArray();
+        if (aliases.Length == 0)
+            return null;
+
+        return Check(property.Type) ?? Check(SyntaxParser.GetDefaultValueExpression(property));
+
+        IDLOptionFailure? Check(SyntaxNode? syntax)
+        {
+            if (syntax == null)
+                return null;
+
+            foreach (var identifier in syntax.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>())
+            {
+                // In Namespace.Type and Type.Member only the left side can be an alias.
+                if (identifier.Parent is QualifiedNameSyntax qualified && qualified.Right == identifier ||
+                    identifier.Parent is AliasQualifiedNameSyntax aliasName && aliasName.Name == identifier ||
+                    identifier.Parent is MemberAccessExpressionSyntax access && access.Name == identifier)
+                    continue;
+
+                var name = identifier.Identifier.ValueText;
+                var alias = aliases.FirstOrDefault(directive => directive.Alias!.Name.Identifier.ValueText == name);
+                if (alias == null)
+                    continue;
+
+                // A nested type or another nearer declaration can hide an import.
+                // Keep the diagnostic for unbound targets outside the scanned files.
+                var model = declarations.Value.GetSemanticModel(property.SyntaxTree);
+                if (model.GetAliasInfo(identifier) == null &&
+                    model.GetSymbolInfo(identifier).Symbol?.Locations.Any(location => location.IsInSource) == true)
+                    continue;
+
+                var owner = property.FirstAncestorOrSelf<TypeDeclarationSyntax>()!.Identifier.ValueText;
+                var direct = DirectSpelling(syntax, identifier, model);
+                var part = syntax == property.Type ? "property type" : "default";
+                var guidance = direct != null ? $"Use '{direct}' directly" : $"Write the {part} without aliases";
+                return SyntaxParser.FailProperty(syntax, DLFailureType.InvalidModel,
+                    $"Property '{owner}.{property.Identifier.ValueText}' uses alias '{name}'. " +
+                    $"The file-based model reader cannot resolve C# aliases. {guidance} and regenerate.");
+            }
+            return null;
+        }
+    }
+
+    private static string? DirectSpelling(SyntaxNode syntax, IdentifierNameSyntax identifier, SemanticModel model)
+    {
+        // nameof(S) names the alias itself. Substituting its target changes the value.
+        if (ResolvedPropertyAliases.GetNameOfInvocation(identifier) is { } invocation)
+            return syntax == invocation ? SymbolDisplay.FormatLiteral(identifier.Identifier.ValueText, quote: true) : null;
+
+        if (syntax.Parent is PropertyDeclarationSyntax property)
+        {
+            if (model.GetDeclaredSymbol(property)?.Type is not { } type || ContainsUnresolvedType(type))
+                return null;
+
+            var underlying = type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
+                ? nullable.TypeArguments[0] : type;
+
+            // Temporal default validation and SQL formatting use the short CLR name.
+            // Only recommend it if the edited property still binds to the same type.
+            if (underlying is INamedTypeSymbol temporal &&
+                temporal.Name is "DateOnly" or "TimeOnly" or "DateTime" or "DateTimeOffset" or "TimeSpan" &&
+                SymbolEqualityComparer.Default.Equals(temporal, model.Compilation.GetTypeByMetadataName($"System.{temporal.Name}")))
+                return CanUseSimpleTypeName(model, syntax.SpanStart, temporal)
+                    ? type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)
+                    : null;
+
+            if (underlying is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumeration &&
+                (!CanUseSimpleTypeName(model, syntax.SpanStart, enumeration) || !HasSupportedEnumNames(enumeration)))
+                return null;
+
+            // Bind the type in its original scope. The spelling in the using directive
+            // may refer to a different namespace when copied to the property.
+            var spelling = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat
+                .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier));
+            return MetadataFactory.IsValidCSharpTypeReferenceName(spelling) ? spelling : null;
+        }
+
+        // A successful parse is insufficient: Convert.ToInt32 rounds where a C# cast truncates.
+        if (syntax is CastExpressionSyntax cast && cast.Type.Span.Contains(identifier.Span) &&
+            model.GetTypeInfo(cast.Type).Type is { } castType &&
+            model.GetConstantValue(cast) is { HasValue: true, Value: { } original })
+        {
+            var literal = cast.WithType(SyntaxFactory.ParseTypeName(castType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)));
+            return SyntaxParser.TryParseLiteralAttributeValue(literal, out var parsed) && original.Equals(parsed)
+                ? literal.ToString() : null;
+        }
+
+        // Enum members have dedicated metadata support. Other member accesses
+        // would be copied into SQL as unevaluated C# expressions.
+        return syntax is MemberAccessExpressionSyntax member &&
+            model.GetSymbolInfo(member).Symbol is IFieldSymbol { ContainingType.TypeKind: TypeKind.Enum } field &&
+            HasSupportedEnumNames(field.ContainingType)
+            ? $"{field.ContainingType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}.{member.Name}" : null;
+    }
+
+    // Regeneration writes the enum and all its members as unescaped identifiers.
+    private static bool HasSupportedEnumNames(INamedTypeSymbol type) =>
+        MetadataFactory.IsValidCSharpIdentifier(type.Name) &&
+        type.GetMembers().OfType<IFieldSymbol>().Where(field => field.IsConst)
+            .All(field => MetadataFactory.IsValidCSharpIdentifier(field.Name));
+
+    // A wrapper can bind even when its element type is outside the scanned files.
+    // Displaying an error symbol can lose global:: and select a different local type.
+    private static bool ContainsUnresolvedType(ITypeSymbol type) => type switch
+    {
+        IErrorTypeSymbol => true,
+        IArrayTypeSymbol array => ContainsUnresolvedType(array.ElementType),
+        INamedTypeSymbol named => named.TypeArguments.Any(ContainsUnresolvedType) ||
+            named.ContainingType is { } container && ContainsUnresolvedType(container),
+        _ => false
+    };
 
     private IEnumerable<SyntaxTree> ReadExternalProjectEnumSyntaxTrees(
         IEnumerable<string> srcPaths,

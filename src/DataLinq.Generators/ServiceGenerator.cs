@@ -4,6 +4,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Linq;
 using System.Text;
+using DataLinq.Metadata;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -207,16 +208,8 @@ internal static class ServiceGenerator
         if (parameter.ExplicitDefaultValue is null) return "default(" + Type(parameter.Type) + ")";
         var literal = parameter.ExplicitDefaultValue switch
         {
-            float value when float.IsNaN(value) => "global::System.Single.NaN",
-            float value when float.IsPositiveInfinity(value) => "global::System.Single.PositiveInfinity",
-            float value when float.IsNegativeInfinity(value) => "global::System.Single.NegativeInfinity",
-            float value when value == 0 && float.IsNegativeInfinity(1f / value) => "-0.0F",
-            float value => value.ToString("R", CultureInfo.InvariantCulture) + "F",
-            double value when double.IsNaN(value) => "global::System.Double.NaN",
-            double value when double.IsPositiveInfinity(value) => "global::System.Double.PositiveInfinity",
-            double value when double.IsNegativeInfinity(value) => "global::System.Double.NegativeInfinity",
-            double value when value == 0 && double.IsNegativeInfinity(1d / value) => "-0.0D",
-            double value => value.ToString("R", CultureInfo.InvariantCulture) + "D",
+            float value => CSharpLiteralFormatter.FormatSingle(value),
+            double value => CSharpLiteralFormatter.FormatDouble(value),
             decimal value => value.ToString(CultureInfo.InvariantCulture) + "M",
             uint value => value.ToString(CultureInfo.InvariantCulture) + "U",
             long value => value.ToString(CultureInfo.InvariantCulture) + "L",
