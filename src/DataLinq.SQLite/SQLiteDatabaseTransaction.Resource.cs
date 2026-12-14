@@ -226,7 +226,7 @@ public partial class SQLiteDatabaseTransaction : IAsyncTransactionCompletion
         {
             if (Interlocked.Exchange(ref connectionDisposed, 1) != 0) return;
             var occurrence = ExecutionFailureContexts.CaptureOccurrence();
-            try { Connection?.Dispose(); }
+            try { DisposeNativeConnection(Connection); }
             catch (Exception failure) { ReportCleanup(failure, occurrence); throw; }
         }
         internal async ValueTask DisposeTransactionAsync()
@@ -244,7 +244,11 @@ public partial class SQLiteDatabaseTransaction : IAsyncTransactionCompletion
         {
             if (Interlocked.Exchange(ref connectionDisposed, 1) != 0 || Connection is null) return;
             var occurrence = ExecutionFailureContexts.CaptureOccurrence();
-            try { await Connection.DisposeAsync().ConfigureAwait(false); }
+            try
+            {
+                ClearPoolIfTransactionActive(Connection);
+                await Connection.DisposeAsync().ConfigureAwait(false);
+            }
             catch (Exception failure) { ReportCleanup(failure, occurrence); throw; }
         }
 

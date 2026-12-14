@@ -128,6 +128,12 @@ The database outcome and DataLinq's local outcome are separate facts:
 
 `TransactionCommitFinalizationException` is intentionally different from an unknown commit exception: its existence means the database commit succeeded. Retrying the write can duplicate data.
 
+### SQLite connection pooling after a failed rollback
+
+During transaction cleanup, DataLinq checks whether SQLite still has an active native transaction. A failed rollback can leave that transaction open even after the driver detaches its managed transaction. In that case DataLinq clears the connection's pool before releasing the connection. This also applies to transactions passed to `AttachTransaction`.
+
+Clearing the pool discards idle connections that share it. Other borrowers can finish their work, but their connections leave the pool when closed. Normal commits and rollbacks retain pooling. This safeguard preserves the original failure and any uncertainty about the outcome. Dispose the wrapper and reconcile from a fresh connection.
+
 ### Mutable validity
 
 A mutable created from or successfully written through a transaction is usable only while its baseline is trustworthy. A clean commit promotes that baseline only after cache publication and local cleanup succeed. Rollback, failed mutation, uncertain completion, external completion, disposal of an open transaction, or known-committed local finalization failure permanently invalidates it.
