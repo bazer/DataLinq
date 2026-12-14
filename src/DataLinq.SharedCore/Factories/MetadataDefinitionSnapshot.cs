@@ -341,7 +341,10 @@ internal static class MetadataDefinitionSnapshot
                 sourceProperty.PropertyName,
                 sourceProperty.CsType,
                 destinationModel,
-                sourceProperty.Attributes);
+                sourceProperty.Attributes)
+            {
+                PreferredGeneratedName = sourceProperty.PreferredGeneratedName
+            };
 
             destinationProperty.SetCsNullableCore(sourceProperty.CsNullable);
 

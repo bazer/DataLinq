@@ -356,6 +356,9 @@ public record struct EnumProperty
 
 public class RelationProperty : PropertyDefinition
 {
+    // Null for a declaration supplied by the user or preserved from existing source.
+    internal string? PreferredGeneratedName { get; init; }
+
     public RelationPart RelationPart { get; private set; } = null!;
 
     [Obsolete(MetadataMutationGuard.PublicMutationObsoleteMessage)]
