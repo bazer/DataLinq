@@ -1,5 +1,6 @@
 using System;
 using System.Data;
+using DataLinq.Execution;
 using DataLinq.Interfaces;
 using DataLinq.Logging;
 using DataLinq.Mutation;
@@ -7,9 +8,9 @@ using Microsoft.Data.Sqlite;
 
 namespace DataLinq.SQLite;
 
-public class SQLiteDatabaseTransaction : DatabaseTransaction
+public partial class SQLiteDatabaseTransaction : DatabaseTransaction, ISyncTransactionCompletionResource
 {
-    private IDbConnection dbConnection = null!;
+    private IDbConnection? dbConnection;
     private readonly string? connectionString;
     private readonly DataLinqLoggingConfiguration loggingConfiguration;
 
@@ -43,42 +44,17 @@ public class SQLiteDatabaseTransaction : DatabaseTransaction
         BeginTransactionTelemetry();
     }
 
-    private IDbConnection DbConnection
+    private IDbConnection GetStandaloneConnection(TransactionOperationGate.Step owner)
     {
-        get
-        {
-            if (Status == DatabaseTransactionStatus.Committed || Status == DatabaseTransactionStatus.RolledBack)
-                throw new Exception("Can't open a new connection on a committed or rolled back transaction");
-
-            if (Status == DatabaseTransactionStatus.Closed)
-            {
-                if (connectionString == null)
-                    throw new InvalidOperationException("Attached SQLite transactions cannot be reopened after they are closed because DataLinq does not own their connection string.");
-
-                SetStatus(DatabaseTransactionStatus.Open);
-                dbConnection = new SqliteConnection(connectionString);
-                dbConnection.Open();
-                SQLiteConnectionPolicy.ApplyCommittedVisibility(
-                    (SqliteConnection)dbConnection,
-                    command => ExecuteCommandWithTelemetry(
-                        command,
-                        "non_query",
-                        transactional: false,
-                        transactionType: null,
-                        command.ExecuteNonQuery));
-                DbTransaction = ((SqliteConnection)dbConnection).BeginTransaction(
-                    SQLiteConnectionPolicy.OwnedTransactionIsolationLevel,
-                    deferred: true);
-                BeginTransactionTelemetry();
-            }
-
-            return dbConnection;
-        }
+        InitializeUnmanaged(owner);
+        return dbConnection ?? throw new InvalidOperationException("The native transaction connection is unavailable.");
     }
 
     public override int ExecuteNonQuery(IDbCommand command)
     {
-        command.Connection = DbConnection;
+        if (ManagedTransaction is not null) return ExecuteNonQuerySyncCore(command);
+        using var operation = BeginStandaloneCommand();
+        command.Connection = GetStandaloneConnection(operation.Step);
         command.Transaction = DbTransaction;
         Log.SqlCommand(loggingConfiguration, command);
         return ExecuteCommandWithTelemetry(command, "non_query", transactional: true, Type, command.ExecuteNonQuery);
@@ -86,28 +62,33 @@ public class SQLiteDatabaseTransaction : DatabaseTransaction
 
     public override int ExecuteNonQuery(string query)
     {
+        if (ManagedTransaction is not null) return ExecuteNonQuerySyncCore(query);
         using var command = new SqliteCommand(query);
         return ExecuteNonQuery(command);
     }
 
     public override object ExecuteScalar(string query)
     {
+        if (ManagedTransaction is not null) return ExecuteScalarSyncCore(query)!;
         using var command = new SqliteCommand(query);
         return ExecuteScalar(command)!;
     }
 
     public override T ExecuteScalar<T>(string query)
     {
+        if (ManagedTransaction is not null) return ExecuteScalarSyncCore<T>(query);
         using var command = new SqliteCommand(query);
         return (T)ExecuteScalar(command)!;
     }
 
-    public override T ExecuteScalar<T>(IDbCommand command) =>
-        (T)ExecuteScalar(command)!;
+    public override T ExecuteScalar<T>(IDbCommand command) => ManagedTransaction is not null
+        ? ExecuteScalarSyncCore<T>(command) : (T)ExecuteScalar(command)!;
 
     public override object ExecuteScalar(IDbCommand command)
     {
-        command.Connection = DbConnection;
+        if (ManagedTransaction is not null) return ExecuteScalarSyncCore(command)!;
+        using var operation = BeginStandaloneCommand();
+        command.Connection = GetStandaloneConnection(operation.Step);
         command.Transaction = DbTransaction;
         Log.SqlCommand(loggingConfiguration, command);
         return ExecuteCommandWithTelemetry(command, "scalar", transactional: true, Type, command.ExecuteScalar)!;
@@ -115,24 +96,23 @@ public class SQLiteDatabaseTransaction : DatabaseTransaction
 
     public override IDataLinqDataReader ExecuteReader(string query)
     {
+        if (ManagedTransaction is not null) return ExecuteReaderSyncCore(query);
         return ExecuteOwnedReader(new SqliteCommand(query));
     }
 
-    public override IDataLinqDataReader ExecuteReader(IDbCommand command)
-    {
-        command.Connection = DbConnection;
-        command.Transaction = DbTransaction;
-        Log.SqlCommand(loggingConfiguration, command);
+    public override IDataLinqDataReader ExecuteReader(IDbCommand command) => ManagedTransaction is not null
+        ? ExecuteReaderSyncCore(command) : ExecuteStandaloneReader(command, ownsCommand: false);
 
-        var reader = ExecuteCommandWithTelemetry(
-            command,
-            "reader",
-            transactional: true,
-            Type,
-            () => command.ExecuteReader() as SqliteDataReader);
-
-        return new SQLiteDataLinqDataReader(reader!);
-    }
+    private IDataLinqDataReader ExecuteStandaloneReader(IDbCommand command, bool ownsCommand) =>
+        StandaloneTransactionReader.Open(this, command, ownsCommand, owner =>
+        {
+            command.Connection = GetStandaloneConnection(owner);
+            command.Transaction = DbTransaction;
+            Log.SqlCommand(loggingConfiguration, command);
+            var reader = ExecuteCommandWithTelemetry(command, "reader", transactional: true, Type,
+                () => command.ExecuteReader() as SqliteDataReader);
+            return new SQLiteDataLinqDataReader(reader!);
+        });
 
     private IDbTransaction GetActiveProviderTransaction(string operation)
     {
@@ -162,67 +142,29 @@ public class SQLiteDatabaseTransaction : DatabaseTransaction
         return dbTransaction;
     }
 
-    public override void Commit()
+    public override void Commit() => CompleteSynchronousTransaction(this, rollback: false);
+
+    public override void Rollback() => CompleteSynchronousTransaction(this, rollback: true);
+
+    public override void Dispose() => DisposeSynchronousTransaction(this);
+
+    void ISyncTransactionCompletionResource.ValidateCompletion() => Resource.Validate();
+
+    void ISyncTransactionCompletionResource.Complete(bool rollback)
     {
-        try
-        {
-            if (Status == DatabaseTransactionStatus.Open)
-            {
-                GetActiveProviderTransaction("commit").Commit();
-
-                CompleteTransactionTelemetry(DatabaseTransactionStatus.Committed);
-            }
-
-            SetStatus(DatabaseTransactionStatus.Committed);
-            Dispose();
-        }
-        catch (Exception ex)
-        {
-            FailTransactionTelemetry(DatabaseTransactionStatus.Committed, ex);
-            throw;
-        }
+        var native = GetActiveProviderTransaction(rollback ? "roll back" : "commit");
+        if (rollback) native.Rollback();
+        else native.Commit();
     }
 
-    public override void Rollback()
+    bool ISyncTransactionCompletionResource.RollbackForDisposal()
     {
-        try
-        {
-            if (Status == DatabaseTransactionStatus.Open)
-            {
-                GetActiveProviderTransaction("roll back").Rollback();
-
-                CompleteTransactionTelemetry(DatabaseTransactionStatus.RolledBack);
-            }
-
-            SetStatus(DatabaseTransactionStatus.RolledBack);
-            Dispose();
-        }
-        catch (Exception ex)
-        {
-            FailTransactionTelemetry(DatabaseTransactionStatus.RolledBack, ex);
-            throw;
-        }
+        if (DbTransaction?.Connection?.State != ConnectionState.Open) return false;
+        DbTransaction.Rollback();
+        return true;
     }
 
-    private void Close()
-    {
-        if (Status == DatabaseTransactionStatus.Open)
-        {
-            if (DbTransaction?.Connection?.State == ConnectionState.Open)
-                DbTransaction.Rollback();
-
-            CompleteTransactionTelemetry(DatabaseTransactionStatus.RolledBack);
-            SetStatus(DatabaseTransactionStatus.RolledBack);
-        }
-
-        dbConnection?.Close();
-    }
-
-    public override void Dispose()
-    {
-        Close();
-
-        dbConnection?.Dispose();
-        DbTransaction?.Dispose();
-    }
+    void ISyncTransactionCompletionResource.CloseConnection() => dbConnection?.Close();
+    void ISyncTransactionCompletionResource.DisposeConnection() { if (nativeResource is { } resource) resource.DisposeConnection(); else dbConnection?.Dispose(); }
+    void ISyncTransactionCompletionResource.DisposeTransaction() { if (nativeResource is { } resource) resource.DisposeTransaction(); else DbTransaction?.Dispose(); }
 }

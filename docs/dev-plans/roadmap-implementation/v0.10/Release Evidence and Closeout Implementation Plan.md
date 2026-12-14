@@ -7,7 +7,7 @@
 
 **Target release:** 0.10.
 
-**Last reviewed:** 2026-09-16.
+**Last reviewed:** 2026-09-17.
 
 **Depends on:** The required workstreams and gates in the [0.10 implementation roadmap](README.md) and [implementation order](Implementation%20Order%20and%20Integration%20Plan.md).
 
@@ -59,14 +59,16 @@ The manifest records:
 
 ## RE10-0: Freeze The Before-State
 
-AAPI-111, amended by the user on 2026-09-16, requires a locked published 0.9.2 API baseline including Memory; do not confuse it with the locally packed development baseline below. This replaces the earlier 0.9.0-plus-patch requirement and accepts the existing provider registration changes. Retained 0.9.0 diagnostics are historical, not a release gate. The [W0 baseline and evidence plan](W0%20Baseline%20and%20Evidence%20Plan.md) accepts the capture sequence and .NET 10 benchmark baseline/candidate target. Initial tooling preparation is implemented and tested; clean baseline capture and the I/O map remain outstanding.
+AAPI-111, amended by the user on 2026-09-16, requires a locked published 0.9.2 API baseline including Memory; do not confuse it with the locally packed development baseline below. This replaces the earlier 0.9.0-plus-patch requirement and accepts the existing provider registration changes. Retained 0.9.0 diagnostics are historical, not a release gate. The [W0 baseline and evidence plan](W0%20Baseline%20and%20Evidence%20Plan.md) accepts the capture sequence and .NET 10 benchmark baseline/candidate target. The [sealed W0 capture](W0%20Baseline%20Evidence.md) and [I/O map](W0%20IO%20Execution%20Map.md) now record those baselines. W0-F1 remains unresolved; the passing full matrix and all six strict benchmark lanes do not waive the initial SQLite failure or the separately reproduced driver ownership defect.
+
+The user's [limited W1 exception](SQLite%20Pool%20Ownership%20Investigation.md#accepted-limited-w1-exception), accepted on 2026-09-17, changes implementation scheduling only. Controllable-provider tests cannot close W0-F1 or substitute for corrected official-package adoption, native SQLite acceptance or final release evidence. Preserve the original before-state and identify every later dependency change and recaptured evidence target explicitly.
 
 Before changing shared execution paths:
 
 - run repository doctor, restore, and forced build
 - record the current test catalog and supported provider targets
 - run quick and complete provider matrices
-- pack and inspect a current-development 0.9 baseline if package shape evidence is needed
+- pack and inspect the pre-async development baseline if package shape evidence is needed; keep its local evidence version distinct from published 0.9.2
 - capture public API and generated-source baselines
 - run the benchmark lanes affected by query, relation, mutation, transaction, and provider initialization
 - record current logging, metrics, cache, invalidation, and terminal-state telemetry
@@ -168,7 +170,7 @@ Required focused evidence:
 - AAPI-71 unchanged update warm/cold result lookup, no unnecessary write, missing-result failure, native async reads, pre-cancellation, initialization/read recovery distinctions, and no stale immutable substitution
 - AAPI-72 four untyped provider callback families and typed database families, defaults and interface/base binding, shared helper recovery/result timing, generated source-less forwarding, and no Action/synchronous-result/ValueTask callback additions
 - AAPI-73 explicit navigation results and DTO examples, no later synchronous getter/cache guarantee, and no strict sync-I/O mode, analyzer, eager loading, or batching scope
-- AAPI-74 through AAPI-78 supported/rejected Memory async query parity, narrow single-model-key FindAsync normalization/errors/cancellation/cache behavior, retained generated/prepared/navigation source exclusions, standalone async graph doubles, immediate completion and cooperative scan/sort/iteration cancellation, and explicit unsupported capability without fallback or public flags
+- AAPI-74 through AAPI-78 supported/rejected Memory async query parity, narrow single-model-key FindAsync normalization/errors/cancellation/cache behavior, retained generated/prepared/navigation source exclusions, existing async collection-double compatibility, immediate completion and cooperative scan/sort/iteration cancellation, and explicit unsupported capability without fallback or public flags
 - AAPI-79 SQLite file/in-memory per-operation opening/initialization/command/row/completion/cleanup behavior, busy/locked command and implicit-command timeout distinctions, no native-interruption or hard cleanup deadline promise, and preservation of known completion
 - AAPI-80 MySQL/MariaDB native async dispatch, soft/hard interruption, reader cleanup and connection/transaction trust, mutation poisoning despite socket survival, unchanged connector settings, and distinct caller/command/cancellation/recovery budgets
 - AAPI-81 per-operation backend matrix with both immediate and suspended controllable execution, supported .NET packed consumers, Memory-only package evidence without SQL dependencies, and explicit remaining OAPI-7 constructor/setup/administrative I/O counterparts or exclusions; policy acceptance does not complete implementation/provider evidence
@@ -224,23 +226,27 @@ Required focused evidence:
 
 ### Testing Support
 
+**W6 scope accepted on 2026-11-14.** Verify the public `DataLinq.Testing` package with isolated SQLite fixtures, real session seeding and host replacement. The internal test harness moves to `DataLinq.TestInfrastructure`. [W6 testing contract](W6%20Testing%20Support.md)
+
 Required focused evidence:
 
-- immutable scalar values, nullability, defaults, primary keys, equality, `GetValues()`, and `Mutate()`
-- empty/single/multiple/duplicate relation behavior
-- one-to-many, many-to-one, nullable foreign-key, and composite-key graphs
-- relation direction and key mismatch diagnostics
-- Memory fixture seeding/reset and capability rejection
-- fake unit-of-work recording, commit/rollback/disposal, and failure injection
-- failure fixtures represent AAPI-21 through AAPI-26 cause/outcome/cleanup distinctions without claiming that an in-memory fake proves provider interruption or safe connection reuse
+- external .NET 8/9/10 consumers can reference the package, import `DataLinq.Testing`, provision a fixture and seed their own models. Verify package contents and dependency closure, and run the renamed harness's existing consumers
+- isolated in-memory identities, keeper and connection cleanup, enforced FKs, and cleanup on failed or canceled schema creation and seeding
+- exercise sync and async creation with `[Check("ck_amount", "amount > 0")]`. Either fixture creation fails with a diagnostic identifying the table and `ck_amount`, or creation succeeds and SQLite rejects an otherwise valid negative amount due to that check
+- void and result-returning sync/async callbacks for single and related inserts. Verify returned generated keys, committed scalar values, nullable references, composite keys and real navigation
+- use a callback that inserts a row, awaits a test-controlled incomplete task, then inserts another row. Passing it to synchronous `Seed` must fail compilation or reject before callback entry, with zero writes. Through `SeedAsync`, signal when the callback reaches the await, verify the seed task is still pending, release the gate, then verify both inserts committed together
+- application writes through the real W4 factory, read-your-writes, visibility after commit, rollback after a constraint failure on the second write, disposal without commit, and relation/cache freshness
+- for commit and rollback assertions, read actual SQLite state after completion using direct SQL or a fixture cache clear and requery. When checking cache freshness too, assert the normal read before clearing the cache
+- AAPI-21 through AAPI-26 provider failure, outcome and cleanup evidence stays in the appropriate runtime and controlled-provider suites
 - mutation/callback fixtures follow AAPI-27 through AAPI-33 capture, exclusive mutable use, delegate invocation, collection preflight, token propagation, borrowed completion, and post-cleanup result timing contracts; provider evidence remains separate
 - concurrency fixtures follow AAPI-34 through AAPI-41 ownership, independent wait cancellation, invalidation-safe completeness, and isolation; collection doubles alone do not prove provider concurrency, recovery, or connection lifetime
 - query-capable fixtures follow AAPI-42 through AAPI-48 provider rejection, supported expression/default/numeric semantics, and explicit local async composition; a LINQ-to-Objects IQueryable is not automatically a DataLinq async execution source
 - key/relation fixtures follow AAPI-49 through AAPI-55 normalization, primitive/default dispatch, membership/key consistency, covariance/capability, generated failure, and collision contracts; packed consumers and runtime/provider tests establish different parts of the evidence
 - lower-level/failure fixtures follow AAPI-56 through AAPI-63 capability, cursor/resource ownership, raw/managed gates, attachment/disposal, immutable context, and recovery-configuration contracts; use controllable providers and host tests for guarantees that collection doubles cannot establish
 - metadata/mutation fixtures follow AAPI-64 through AAPI-72 probe/Option/validation distinctions, effective-source ownership, finite insertion, generated helper lifetimes, nullable Save and unchanged-update behavior, and provider callbacks; actual provider/host evidence remains separate from in-memory fixture fidelity
-- navigation/backend fixtures follow AAPI-73 through AAPI-81 explicit returned-result guidance, Memory query/lookup limits and separate graph doubles, retained prepared-source exclusions, cooperative immediate completion, and explicit missing capability; actual SQLite/server interruption, connection reuse, recovery and suspended execution require provider-backed/controllable evidence
-- DI replacement behavior for Memory, fake unit of work, and SQLite-in-memory provider tests
+- navigation/backend fixtures follow AAPI-73 through AAPI-81 explicit returned-result guidance and existing capability/cancellation contracts; use actual SQLite navigation and existing collection-double coverage, preserving existing Memory regressions without adding a new adapter
+- SQLite DI replacement including generated service factory capture, borrowed fixture and host cleanup, and attached W5 target rebinding. For a keyed `UseSQLite()` target marked `AsDefault()`, assert keyed and unkeyed `SQLiteDatabase<TDatabase>` are both reference-equal to `fixture.Database`. Separately replace a MySQL target and assert required resolution of its displaced concrete type fails at its original key and any default alias it owned
+- verify that omitting the key selects an unkeyed default or a keyed registration marked with `AsDefault()`, and that supplying an existing key selects that registration. Assert failure at the replacement call for an omitted key with only a non-default keyed registration, and for a missing explicit key even when a default exists
 - helper fixtures follow AAPI-82 through AAPI-90 construction/provisioning boundaries, captured fluent execution, disabled mutation exclusions, canonical cache lookup and synchronous invalidation/callback semantics; actual SQLite setup/journal/provisioning and resource-lifetime evidence remains provider-backed
 
 ### Source Type Aliases
@@ -336,6 +342,8 @@ Acceptance:
 - no package is published
 
 ## RE10-5: Performance And Telemetry
+
+**Scheduling decision, 2026-09-28:** the user defers all further performance work until all 0.10 features are implemented. Perform focused investigation and optimization during final integration, before freezing the W9 candidate, then run this release evidence against the actual final runtime. [W2 is closed after review](W2%20Closeout.md) without another performance pass; final-release performance acceptance remains required. Preserve every existing baseline, receipt, warning and unresolved observation; this changes timing, not the final performance contract or the requirement to disposition material regressions. Functional/telemetry correctness and existing required CI checks remain active during implementation.
 
 Required comparison:
 

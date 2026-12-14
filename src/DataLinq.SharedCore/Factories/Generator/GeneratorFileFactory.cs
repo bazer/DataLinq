@@ -17,11 +17,13 @@ public class GeneratorFileFactoryOptions
     public bool UseFileScopedNamespaces { get; set; } = false;
     public bool UseNullableReferenceTypes { get; set; } = true;
     public bool SeparateTablesAndViews { get; set; } = false;
+    internal IReadOnlyDictionary<ValueProperty, ResolvedPropertyAliases> PropertyAliases { get; set; } = new Dictionary<ValueProperty, ResolvedPropertyAliases>();
     public IReadOnlyDictionary<ValueProperty, string> RuntimeValuePropertyTypeNames { get; set; } = new Dictionary<ValueProperty, string>();
     public IReadOnlyCollection<ValueProperty> SuppressedDefaultValueProperties { get; set; } = [];
     public IReadOnlyDictionary<ValueProperty, object> ResolvedEnumDefaultValues { get; set; } = new Dictionary<ValueProperty, object>();
     public IReadOnlyCollection<string> ReadSourceConstructorModelTypeNames { get; set; } = [];
     public bool SupportsReadSourceDatabaseConstruction { get; set; }
+    internal IReadOnlyCollection<RelationProperty> AsyncNavigationOverrides { get; set; } = [];
     public List<string> Usings { get; set; } = new List<string> { "System", "System.Diagnostics.CodeAnalysis", "DataLinq", "DataLinq.Interfaces", "DataLinq.Instances", "DataLinq.Attributes", "DataLinq.Mutation" };
 }
 
@@ -718,8 +720,8 @@ public class GeneratorFileFactory
         uint uintValue => $"{uintValue.ToString(CultureInfo.InvariantCulture)}U",
         long longValue => FormatLong(longValue),
         ulong ulongValue => $"{ulongValue.ToString(CultureInfo.InvariantCulture)}UL",
-        float floatValue => $"{floatValue.ToString("R", CultureInfo.InvariantCulture)}F",
-        double doubleValue => $"{doubleValue.ToString("R", CultureInfo.InvariantCulture)}D",
+        float floatValue => CSharpLiteralFormatter.FormatSingle(floatValue),
+        double doubleValue => CSharpLiteralFormatter.FormatDouble(doubleValue),
         decimal decimalValue => $"{decimalValue.ToString(CultureInfo.InvariantCulture)}M",
         DateTime dateTime => $"new global::System.DateTime({dateTime.Ticks.ToString(CultureInfo.InvariantCulture)}L, global::System.DateTimeKind.{dateTime.Kind})",
         DateTimeOffset dateTimeOffset => $"new global::System.DateTimeOffset({dateTimeOffset.Ticks.ToString(CultureInfo.InvariantCulture)}L, global::System.TimeSpan.FromTicks({dateTimeOffset.Offset.Ticks.ToString(CultureInfo.InvariantCulture)}L))",
@@ -851,14 +853,10 @@ public class GeneratorFileFactory
 
         foreach (var valueProperty in valueProps)
         {
-            var prefix = valueProperty.EnumProperty != null && valueProperty.EnumProperty.Value.DeclaredInClass
-                ? $"{model.CsType.Name}."
-                : "";
-
             foreach (var row in FormatSummaryXmlDocs(GetDocumentationComment(valueProperty.Attributes), $"{namespaceTab}{tab}"))
                 yield return row;
 
-            yield return $"{namespaceTab}{tab}{prefix}{valueProperty.CsType.Name}{GetInterfacePropertyNullable(valueProperty)} {valueProperty.PropertyName} {{ get; }}";
+            yield return $"{namespaceTab}{tab}{GetCsTypeName(valueProperty)}{GetInterfacePropertyNullable(valueProperty)} {valueProperty.PropertyName} {{ get; }}";
         }
 
         if (model.Table.Type == TableType.Table)
@@ -909,6 +907,16 @@ public class GeneratorFileFactory
         if (model.RelationProperties.Any())
             yield return "";
 
+        foreach (var relation in model.RelationProperties.Values.Where(x => x.RelationPart.Type == RelationPartType.ForeignKey))
+        {
+            var target = GetRelatedModelTypeName(relation);
+            var nullable = Options.UseNullableReferenceTypes && relation.CsNullable ? "?" : "";
+            var modifier = Options.AsyncNavigationOverrides.Contains(relation) ? "override" : "virtual";
+            yield return $"{namespaceTab}{tab}/// <summary>Asynchronously resolves the {relation.PropertyName} reference using this model's source and shared relation state.</summary>";
+            yield return $"{namespaceTab}{tab}public {modifier} global::System.Threading.Tasks.ValueTask<{target}{nullable}> {relation.PropertyName}Async(global::System.Threading.CancellationToken cancellationToken = default) => throw new global::System.NotSupportedException(\"This model does not implement asynchronous navigation.\");";
+            yield return "";
+        }
+
         yield return $"{namespaceTab}{tab}internal static void SetDataLinqGeneratedModel(global::DataLinq.Metadata.ModelDefinition model)";
         yield return $"{namespaceTab}{tab}" + "{";
         yield return $"{namespaceTab}{tab}{tab}DataLinqGeneratedModel = model ?? throw new global::System.ArgumentNullException(nameof(model));";
@@ -932,7 +940,7 @@ public class GeneratorFileFactory
                     .ToList();
 
                 var keyString = primaryKeys
-                    .Select(x => $"{x.CsType.Name} {x.PropertyName.ToCamelCase()}")
+                    .Select(x => $"{GetCsTypeName(x)} {x.PropertyName.ToCamelCase()}")
                     .ToJoinedString(", ");
 
                 var keyValues = primaryKeys
@@ -940,13 +948,13 @@ public class GeneratorFileFactory
                     .ToJoinedString(", ");
 
                 var keyTypeName = primaryKeys.Count == 1
-                    ? primaryKeys[0].CsType.Name
+                    ? GetCsTypeName(primaryKeys[0])
                     : "DataLinqPrimaryKey";
 
                 if (primaryKeys.Count > 1)
                 {
                     var keyTypeParameters = primaryKeys
-                        .Select(x => $"{x.CsType.Name} {x.PropertyName.ToCamelCase()}")
+                        .Select(x => $"{GetCsTypeName(x)} {x.PropertyName.ToCamelCase()}")
                         .ToJoinedString(", ");
 
                     yield return $"{namespaceTab}{tab}internal readonly record struct {keyTypeName}({keyTypeParameters}) : IProviderKey";
@@ -963,7 +971,7 @@ public class GeneratorFileFactory
                     yield return $"{namespaceTab}{tab}{tab}" + "{";
                     yield return $"{namespaceTab}{tab}{tab}{tab}if (key.ValueCount == {primaryKeys.Count.ToString(CultureInfo.InvariantCulture)}";
                     for (var i = 0; i < primaryKeys.Count; i++)
-                        yield return $"{namespaceTab}{tab}{tab}{tab}    && key.GetValue({i.ToString(CultureInfo.InvariantCulture)}) is {primaryKeys[i].CsType.Name} {primaryKeys[i].PropertyName.ToCamelCase()}";
+                        yield return $"{namespaceTab}{tab}{tab}{tab}    && key.GetValue({i.ToString(CultureInfo.InvariantCulture)}) is {GetCsTypeName(primaryKeys[i])} {primaryKeys[i].PropertyName.ToCamelCase()}";
                     yield return $"{namespaceTab}{tab}{tab}{tab})";
                     yield return $"{namespaceTab}{tab}{tab}{tab}" + "{";
                     yield return $"{namespaceTab}{tab}{tab}{tab}{tab}providerKey = new {keyTypeName}({keyValues});";
@@ -981,7 +989,7 @@ public class GeneratorFileFactory
                 yield return $"{namespaceTab}{tab}" + "{";
                 yield return $"{namespaceTab}{tab}{tab}if (rowData is not null";
                 for (var i = 0; i < primaryKeys.Count; i++)
-                    yield return $"{namespaceTab}{tab}{tab}{tab}&& rowData.GetValue({GetGeneratedColumnIndexName(primaryKeys[i])}) is {primaryKeys[i].CsType.Name} {primaryKeys[i].PropertyName.ToCamelCase()}";
+                    yield return $"{namespaceTab}{tab}{tab}{tab}&& rowData.GetValue({GetGeneratedColumnIndexName(primaryKeys[i])}) is {GetCsTypeName(primaryKeys[i])} {primaryKeys[i].PropertyName.ToCamelCase()}";
                 yield return $"{namespaceTab}{tab}{tab}{tab})";
                 yield return $"{namespaceTab}{tab}{tab}" + "{";
                 var providerKeyExpression = primaryKeys.Count == 1
@@ -1000,7 +1008,7 @@ public class GeneratorFileFactory
                 yield return $"{namespaceTab}{tab}" + "{";
                 yield return $"{namespaceTab}{tab}{tab}if (primaryKeyOrdinals.Count == {primaryKeys.Count.ToString(CultureInfo.InvariantCulture)}";
                 for (var i = 0; i < primaryKeys.Count; i++)
-                    yield return $"{namespaceTab}{tab}{tab}{tab}&& reader.GetValue<{primaryKeys[i].CsType.Name}>({GetGeneratedColumnHandleName(primaryKeys[i])}, primaryKeyOrdinals[{i.ToString(CultureInfo.InvariantCulture)}]) is {primaryKeys[i].CsType.Name} {primaryKeys[i].PropertyName.ToCamelCase()}";
+                    yield return $"{namespaceTab}{tab}{tab}{tab}&& reader.GetValue<{GetCsTypeName(primaryKeys[i])}>({GetGeneratedColumnHandleName(primaryKeys[i])}, primaryKeyOrdinals[{i.ToString(CultureInfo.InvariantCulture)}]) is {GetCsTypeName(primaryKeys[i])} {primaryKeys[i].PropertyName.ToCamelCase()}";
                 yield return $"{namespaceTab}{tab}{tab}{tab})";
                 yield return $"{namespaceTab}{tab}{tab}" + "{";
                 yield return $"{namespaceTab}{tab}{tab}{tab}providerKey = {providerKeyExpression};";
@@ -1016,7 +1024,7 @@ public class GeneratorFileFactory
                 yield return $"{namespaceTab}{tab}" + "{";
                 yield return $"{namespaceTab}{tab}{tab}if (key.ValueCount == {primaryKeys.Count.ToString(CultureInfo.InvariantCulture)}";
                 for (var i = 0; i < primaryKeys.Count; i++)
-                    yield return $"{namespaceTab}{tab}{tab}{tab}&& key.GetValue({i.ToString(CultureInfo.InvariantCulture)}) is {primaryKeys[i].CsType.Name} {primaryKeys[i].PropertyName.ToCamelCase()}";
+                    yield return $"{namespaceTab}{tab}{tab}{tab}&& key.GetValue({i.ToString(CultureInfo.InvariantCulture)}) is {GetCsTypeName(primaryKeys[i])} {primaryKeys[i].PropertyName.ToCamelCase()}";
                 yield return $"{namespaceTab}{tab}{tab}{tab})";
                 yield return $"{namespaceTab}{tab}{tab}" + "{";
                 yield return $"{namespaceTab}{tab}{tab}{tab}providerKey = {providerKeyExpression};";
@@ -1032,7 +1040,7 @@ public class GeneratorFileFactory
                 yield return $"{namespaceTab}{tab}" + "{";
                 yield return $"{namespaceTab}{tab}{tab}if (model is not null";
                 for (var i = 0; i < primaryKeys.Count; i++)
-                    yield return $"{namespaceTab}{tab}{tab}{tab}&& model[{GetGeneratedColumnHandleName(primaryKeys[i])}] is {primaryKeys[i].CsType.Name} {primaryKeys[i].PropertyName.ToCamelCase()}";
+                    yield return $"{namespaceTab}{tab}{tab}{tab}&& model[{GetGeneratedColumnHandleName(primaryKeys[i])}] is {GetCsTypeName(primaryKeys[i])} {primaryKeys[i].PropertyName.ToCamelCase()}";
                 yield return $"{namespaceTab}{tab}{tab}{tab})";
                 yield return $"{namespaceTab}{tab}{tab}" + "{";
                 yield return $"{namespaceTab}{tab}{tab}{tab}providerKey = {providerKeyExpression};";
@@ -1139,6 +1147,10 @@ public class GeneratorFileFactory
                     yield return $"{namespaceTab}{tab}public static {model.CsType.Name}{GetUseNullableReferenceTypes()} Get({keyString}, Transaction<{model.Database.CsType.Name}> transaction) => IImmutable<{model.CsType.Name}>.GetByProviderKey(new {keyTypeName}({keyValues}), transaction);";
                 }
 
+                foreach (var line in WriteAsyncKeyLookups(model, keyString,
+                    primaryKeys.Count == 1 ? keyValues : $"new {keyTypeName}({keyValues})"))
+                    yield return line;
+
                 yield return $"";
             }
 
@@ -1149,7 +1161,7 @@ public class GeneratorFileFactory
                     .Select(c => c.ValueProperty)
                     .ToList();
                 var keyString = primaryKeys
-                    .Select(x => $"{x.CsType.Name} {x.PropertyName.ToCamelCase()}")
+                    .Select(x => $"{GetCsTypeName(x)} {x.PropertyName.ToCamelCase()}")
                     .ToJoinedString(", ");
                 var keyValues = primaryKeys
                     .Select(x => x.PropertyName.ToCamelCase())
@@ -1164,6 +1176,8 @@ public class GeneratorFileFactory
                 yield return $"{namespaceTab}{tab}public static {model.CsType.Name}{GetUseNullableReferenceTypes()} Get({keyString}, IDataSourceAccess dataSource) => IImmutable<{model.CsType.Name}>.GetByProviderKey({normalizedKeyExpression}, dataSource);";
                 yield return $"{namespaceTab}{tab}public static {model.CsType.Name}{GetUseNullableReferenceTypes()} Get({keyString}, Database<{model.Database.CsType.Name}> database) => IImmutable<{model.CsType.Name}>.GetByProviderKey({normalizedKeyExpression}, database.Provider.ReadOnlyAccess);";
                 yield return $"{namespaceTab}{tab}public static {model.CsType.Name}{GetUseNullableReferenceTypes()} Get({keyString}, Transaction<{model.Database.CsType.Name}> transaction) => IImmutable<{model.CsType.Name}>.GetByProviderKey({normalizedKeyExpression}, transaction);";
+                foreach (var line in WriteAsyncKeyLookups(model, keyString, normalizedKeyExpression))
+                    yield return line;
                 yield return "";
             }
 
@@ -1198,6 +1212,18 @@ public class GeneratorFileFactory
         yield return "";
     }
 
+    private IEnumerable<string> WriteAsyncKeyLookups(ModelDefinition model, string keyParameters, string providerKey)
+    {
+        var result = $"global::System.Threading.Tasks.ValueTask<{model.CsType.Name}{GetUseNullableReferenceTypes()}>";
+        var token = "global::System.Threading.CancellationToken cancellationToken = default";
+        yield return $"{namespaceTab}{tab}/// <summary>Asynchronously looks up a model by its typed primary key; returns null when no row exists.</summary>";
+        yield return $"{namespaceTab}{tab}public static {result} GetAsync({keyParameters}, IDataSourceAccess dataSource, {token}) => IImmutable<{model.CsType.Name}>.GetByProviderKeyAsync({providerKey}, dataSource, cancellationToken);";
+        yield return $"{namespaceTab}{tab}/// <summary>Asynchronously looks up a model using the database read-only source.</summary>";
+        yield return $"{namespaceTab}{tab}public static {result} GetAsync({keyParameters}, Database<{model.Database.CsType.Name}> database, {token}) => IImmutable<{model.CsType.Name}>.GetByProviderKeyAsync({providerKey}, database.Provider.ReadOnlyAccess, cancellationToken);";
+        yield return $"{namespaceTab}{tab}/// <summary>Asynchronously looks up a model using the caller-owned transaction.</summary>";
+        yield return $"{namespaceTab}{tab}public static {result} GetAsync({keyParameters}, Transaction<{model.Database.CsType.Name}> transaction, {token}) => IImmutable<{model.CsType.Name}>.GetByProviderKeyAsync({providerKey}, transaction, cancellationToken);";
+    }
+
     private IEnumerable<string> ImmutableModelFileContents(ModelDefinition model, GeneratorFileFactoryOptions options, List<ValueProperty> valueProps, List<RelationProperty> relationProps)
     {
         foreach (var row in FormatSummaryXmlDocs(GetDocumentationComment(model.Attributes), namespaceTab))
@@ -1228,33 +1254,72 @@ public class GeneratorFileFactory
         {
             var c = valueProperty.Column;
 
-            yield return $"{namespaceTab}{tab}private {GetCsTypeName(c.ValueProperty)}{GetImmutableFieldNullable(c.ValueProperty)} _{c.ValueProperty.PropertyName};";
+            // RowData detaches binary values on access. Memoizing that public
+            // copy would let callers mutate the cached immutable model through
+            // later getter calls, even though RowData itself remains unchanged.
+            var binaryValue = valueProperty.CsType.Type == typeof(byte[]) ||
+                valueProperty.CsType.Name is "byte[]" or "System.Byte[]" ||
+                (valueProperty.CsType.Namespace == "System" && valueProperty.CsType.Name == "Byte[]");
+            if (!binaryValue)
+                yield return $"{namespaceTab}{tab}private object{GetUseNullableReferenceTypes()} _{c.ValueProperty.PropertyName};";
 
             foreach (var row in FormatSummaryXmlDocs(GetDocumentationComment(c.ValueProperty.Attributes), $"{namespaceTab}{tab}"))
                 yield return row;
 
-            yield return $"{namespaceTab}{tab}public override {GetCsTypeName(c.ValueProperty)}{GetImmutablePropertyNullable(c.ValueProperty)} {c.ValueProperty.PropertyName} => _{c.ValueProperty.PropertyName} ??= ({GetCsTypeName(c.ValueProperty)}{GetImmutablePropertyNullable(c.ValueProperty)}){(IsImmutableGetterNullable(valueProperty) ? "GetNullableValue" : "GetValue")}({GetGeneratedColumnIndexName(valueProperty)});";
+            var propertyType = $"{GetCsTypeName(c.ValueProperty)}{GetImmutablePropertyNullable(c.ValueProperty)}";
+            var readValue = $"{(IsImmutableGetterNullable(valueProperty) ? "GetNullableValue" : "GetValue")}({GetGeneratedColumnIndexName(valueProperty)})";
+            if (binaryValue)
+                yield return $"{namespaceTab}{tab}public override {propertyType} {c.ValueProperty.PropertyName} => ({propertyType}){readValue};";
+            else
+            {
+                // Nullable<T> writes can tear even for an int property. Publish the
+                // already-boxed row value as one reference, with acquire/release ordering.
+                // Racing initializers must all use the published winner.
+                yield return $"{namespaceTab}{tab}public override {propertyType} {c.ValueProperty.PropertyName}";
+                yield return $"{namespaceTab}{tab}{{";
+                yield return $"{namespaceTab}{tab}{tab}get";
+                yield return $"{namespaceTab}{tab}{tab}{{";
+                yield return $"{namespaceTab}{tab}{tab}{tab}var value = global::System.Threading.Volatile.Read(ref _{c.ValueProperty.PropertyName});";
+                yield return $"{namespaceTab}{tab}{tab}{tab}if (value is null)";
+                yield return $"{namespaceTab}{tab}{tab}{tab}{{";
+                yield return $"{namespaceTab}{tab}{tab}{tab}{tab}value = {readValue};";
+                yield return $"{namespaceTab}{tab}{tab}{tab}{tab}value = global::System.Threading.Interlocked.CompareExchange(ref _{c.ValueProperty.PropertyName}, value, null) ?? value;";
+                yield return $"{namespaceTab}{tab}{tab}{tab}}}";
+                yield return $"{namespaceTab}{tab}{tab}{tab}return ({propertyType})value!;";
+                yield return $"{namespaceTab}{tab}{tab}}}";
+                yield return $"{namespaceTab}{tab}}}";
+            }
             yield return $"";
         }
 
         foreach (var relationProperty in relationProps)
         {
-            var otherPart = relationProperty.RelationPart.GetOtherSide();
+            var target = GetRelatedModelTypeName(relationProperty);
 
             if (relationProperty.RelationPart.Type == RelationPartType.ForeignKey)
             {
                 var nullableChar = Options.UseNullableReferenceTypes && relationProperty.CsNullable ? "?" : "";
-                // Conditionally add parentheses and the null-forgiving operator.
-                var expressionPrefix = (Options.UseNullableReferenceTypes && !relationProperty.CsNullable) ? "(" : "";
-                var expressionSuffix = (Options.UseNullableReferenceTypes && !relationProperty.CsNullable) ? ")!" : "";
+                // Required navigation validates the one resolved value, independently of
+                // whether nullable annotations are enabled in the generated source.
+                var missingMessage = FormatStringLiteral($"Required relation '{model.CsType.Name}.{relationProperty.PropertyName}' did not resolve to a target row.");
+                var expressionSuffix = relationProperty.CsNullable
+                    ? ""
+                    : $" ?? throw new global::System.InvalidOperationException({missingMessage})";
 
-                yield return $"{namespaceTab}{tab}private IImmutableForeignKey<{otherPart.ColumnIndex.Table.Model.CsType.Name}>{GetUseNullableReferenceTypes()} _{relationProperty.PropertyName};";
-                yield return $"{namespaceTab}{tab}public override {otherPart.ColumnIndex.Table.Model.CsType.Name}{nullableChar} {relationProperty.PropertyName} => {expressionPrefix}(_{relationProperty.PropertyName} ??= {GetImmutableForeignKeyExpression(relationProperty, otherPart.ColumnIndex.Table.Model.CsType.Name)}).Value{expressionSuffix};";
+                yield return $"{namespaceTab}{tab}private IImmutableForeignKey<{target}>{GetUseNullableReferenceTypes()} _{relationProperty.PropertyName};";
+                yield return $"{namespaceTab}{tab}public override {target}{nullableChar} {relationProperty.PropertyName} => (_{relationProperty.PropertyName} ??= {GetImmutableForeignKeyExpression(relationProperty, target)}).Value{expressionSuffix};";
+                yield return $"{namespaceTab}{tab}public override async global::System.Threading.Tasks.ValueTask<{target}{nullableChar}> {relationProperty.PropertyName}Async(global::System.Threading.CancellationToken cancellationToken = default)";
+                yield return $"{namespaceTab}{tab}{{";
+                yield return $"{namespaceTab}{tab}{tab}var reference = _{relationProperty.PropertyName} ??= {GetImmutableForeignKeyExpression(relationProperty, target)};";
+                yield return $"{namespaceTab}{tab}{tab}if (reference is not global::DataLinq.Instances.IAsyncImmutableForeignKey<{target}> asyncReference)";
+                yield return $"{namespaceTab}{tab}{tab}{tab}throw new global::System.NotSupportedException(\"This reference does not implement asynchronous loading.\");";
+                yield return $"{namespaceTab}{tab}{tab}return (await asyncReference.GetAsync(cancellationToken).ConfigureAwait(false)){expressionSuffix};";
+                yield return $"{namespaceTab}{tab}}}";
             }
             else
             {
-                yield return $"{namespaceTab}{tab}private IImmutableRelation<{otherPart.ColumnIndex.Table.Model.CsType.Name}>{GetUseNullableReferenceTypes()} _{relationProperty.PropertyName};";
-                yield return $"{namespaceTab}{tab}public override IImmutableRelation<{otherPart.ColumnIndex.Table.Model.CsType.Name}> {relationProperty.PropertyName} => _{relationProperty.PropertyName} ??= {GetImmutableRelationExpression(relationProperty, otherPart.ColumnIndex.Table.Model.CsType.Name)};";
+                yield return $"{namespaceTab}{tab}private IImmutableRelation<{target}>{GetUseNullableReferenceTypes()} _{relationProperty.PropertyName};";
+                yield return $"{namespaceTab}{tab}public override IImmutableRelation<{target}> {relationProperty.PropertyName} => _{relationProperty.PropertyName} ??= {GetImmutableRelationExpression(relationProperty, target)};";
             }
 
             yield return $"";
@@ -1273,6 +1338,12 @@ public class GeneratorFileFactory
             : $"{model.CsType.Namespace}.{model.CsType.Name}";
 
         return Options.ReadSourceConstructorModelTypeNames.Contains(fullModelTypeName, StringComparer.Ordinal);
+    }
+
+    private static string GetRelatedModelTypeName(RelationProperty relation)
+    {
+        var target = relation.RelationPart.GetOtherSide().ColumnIndex.Table.Model.CsType;
+        return target.Namespace == relation.Model.CsType.Namespace ? target.Name : GetGlobalTypeName(target);
     }
 
     private string GetImmutableRelationExpression(RelationProperty relationProperty, string relatedModelName)
@@ -1343,6 +1414,9 @@ public class GeneratorFileFactory
         yield return $"{namespaceTab}public partial class Mutable{model.CsType.Name} : Mutable<{model.CsType.Name}>, {interfaces.ToJoinedString(", ")}";
         yield return namespaceTab + "{";
 
+        yield return $"{namespaceTab}{tab}internal static global::System.Threading.Tasks.Task<{model.CsType.Name}> ExecuteOwnedMutationAsync(global::DataLinq.Interfaces.IDatabaseProvider provider, Mutable{model.CsType.Name} model, Action<Mutable{model.CsType.Name}> changes, TransactionChangeType? changeType, global::System.Threading.CancellationToken cancellationToken) =>";
+        yield return $"{namespaceTab}{tab}{tab}ExecuteGeneratedMutationAsync(provider, model, changes, changeType, cancellationToken);";
+
         var defaultProps = GetDefaultValueProperties(model);
 
         // Parameterless constructor for users who prefer setting properties via setters.
@@ -1350,7 +1424,10 @@ public class GeneratorFileFactory
         yield return $"{namespaceTab}{tab}" + "{";
 
         foreach (var v in defaultProps)
-            yield return $"{namespaceTab}{tab}{tab}this.{v.PropertyName} = {v.GetDefaultValueCode()};";
+        {
+            Options.PropertyAliases.TryGetValue(v, out var aliases);
+            yield return $"{namespaceTab}{tab}{tab}this.{v.PropertyName} = {aliases.DefaultExpression ?? v.GetDefaultValueCode()};";
+        }
 
         yield return $"{namespaceTab}{tab}" + "}";
 
@@ -1525,7 +1602,100 @@ public class GeneratorFileFactory
         yield return $"{namespaceTab}{tab}public static {model.CsType.Name} Save(this Transaction transaction, Mutable{model.CsType.Name} model, Action<Mutable{model.CsType.Name}> changes) =>";
         yield return $"{namespaceTab}{tab}{tab}model.Save(changes, transaction);";
 
+        foreach (var row in AsyncMutationExtensionMethods(model))
+            yield return row;
+
+        foreach (var row in ParticipatingMutationExtensionMethods(model))
+            yield return row;
+
         yield return namespaceTab + "}";
+    }
+
+    private IEnumerable<string> ParticipatingMutationExtensionMethods(ModelDefinition model)
+    {
+        var name = model.CsType.Name;
+        var mutable = $"Mutable{name}";
+        var action = $"Action<{mutable}> changes";
+        // The concrete overload is required for unchanged typed-transaction callers:
+        // Transaction and IDataLinqSession are unrelated parameter types.
+        foreach (var source in new[] { "Transaction<TDatabase>", "global::DataLinq.Interfaces.IDataLinqSession<TDatabase>" })
+        foreach (var asynchronous in new[] { false, true })
+        {
+            var suffix = asynchronous ? "Async" : "";
+            var token = asynchronous ? ", global::System.Threading.CancellationToken cancellationToken = default" : "";
+            var tokenArgument = asynchronous ? ", cancellationToken" : "";
+            var result = asynchronous ? $"global::System.Threading.Tasks.Task<{name}>" : name;
+            var methods = new (string Name, string Parameters, string Body)[]
+            {
+                ("Insert", $"this {mutable} model, {action}, {source} transaction", $"transaction.Insert{suffix}<{name}, {mutable}>(model, changes{tokenArgument})"),
+                ("Insert", $"this {source} transaction, {mutable} model, {action}", $"transaction.Insert{suffix}<{name}, {mutable}>(model, changes{tokenArgument})"),
+                ("Update", $"this {name} model, {action}, {source} transaction", $"transaction.Update{suffix}<{name}, {mutable}>(model.Mutate(), changes{tokenArgument})"),
+                ("Update", $"this {source} transaction, {name} model, {action}", $"transaction.Update{suffix}<{name}, {mutable}>(model.Mutate(), changes{tokenArgument})"),
+                // Generated immutable Save has always been an Update alias, including null handling.
+                ("Save", $"this {name} model, {action}, {source} transaction", $"transaction.Update{suffix}<{name}, {mutable}>(model.Mutate(), changes{tokenArgument})"),
+                ("Save", $"this {source} transaction, {name} model, {action}", $"transaction.Update{suffix}<{name}, {mutable}>(model.Mutate(), changes{tokenArgument})"),
+                ("Save", $"this {mutable} model, {action}, {source} transaction", $"transaction.Save{suffix}<{name}, {mutable}>(model, changes{tokenArgument})"),
+                ("Save", $"this {mutable} model, {source} transaction", $"transaction.Save{suffix}(model{tokenArgument})"),
+                ("Save", $"this {source} transaction, {mutable} model, {action}", $"transaction.Save{suffix}<{name}, {mutable}>(model, changes{tokenArgument})")
+            };
+            foreach (var method in methods)
+            {
+                yield return $"{namespaceTab}{tab}/// <summary>Participates in the supplied transaction without owning completion or cleanup.</summary>";
+                yield return $"{namespaceTab}{tab}public static {result} {method.Name}{suffix}<TDatabase>({method.Parameters}{token}) where TDatabase : class, IDatabaseModel<TDatabase> =>";
+                yield return $"{namespaceTab}{tab}{tab}{method.Body};";
+            }
+
+            if (source.StartsWith("global::", StringComparison.Ordinal))
+            {
+                // Mutable's existing instance members already handle Transaction. Only
+                // participant-typed callers need no-change Insert/Update extensions.
+                foreach (var operation in new[] { "Insert", "Update" })
+                {
+                    yield return $"{namespaceTab}{tab}/// <summary>Participates in the supplied transaction without owning completion or cleanup.</summary>";
+                    yield return $"{namespaceTab}{tab}public static {result} {operation}{suffix}<TDatabase>(this {mutable} model, {source} transaction{token}) where TDatabase : class, IDatabaseModel<TDatabase> =>";
+                    yield return $"{namespaceTab}{tab}{tab}transaction.{operation}{suffix}(model{tokenArgument});";
+                }
+            }
+        }
+    }
+
+    private IEnumerable<string> AsyncMutationExtensionMethods(ModelDefinition model)
+    {
+        var name = model.CsType.Name;
+        var mutable = $"Mutable{name}";
+        var action = $"Action<{mutable}> changes";
+        var token = "global::System.Threading.CancellationToken cancellationToken = default";
+        var methods = new (string Name, string Parameters, string Body)[]
+        {
+            ("InsertAsync<T>", $"this {mutable} model, Database<T> database", "database.InsertAsync(model, cancellationToken: cancellationToken)"),
+            ("InsertAsync", $"this {mutable} model, {action}, Transaction transaction", $"transaction.InsertAsync<{name}, {mutable}>(model, changes, cancellationToken)"),
+            ("InsertAsync<T>", $"this {mutable} model, {action}, Database<T> database", $"{mutable}.ExecuteOwnedMutationAsync(database.Provider, model, changes, TransactionChangeType.Insert, cancellationToken)"),
+            ("InsertAsync", $"this Transaction transaction, {mutable} model, {action}", $"transaction.InsertAsync<{name}, {mutable}>(model, changes, cancellationToken)"),
+            ("UpdateAsync", $"this {name} model, {action}", $"{mutable}.ExecuteOwnedMutationAsync(model.GetDataSource().Provider, model.Mutate(), changes, TransactionChangeType.Update, cancellationToken)"),
+            ("UpdateAsync", $"this {name} model, {action}, Transaction transaction", $"transaction.UpdateAsync<{name}, {mutable}>(model.Mutate(), changes, cancellationToken)"),
+            ("UpdateAsync<T>", $"this Database<T> database, {name} model, {action}", $"{mutable}.ExecuteOwnedMutationAsync(database.Provider, model.Mutate(), changes, TransactionChangeType.Update, cancellationToken)"),
+            ("UpdateAsync", $"this Transaction transaction, {name} model, {action}", $"transaction.UpdateAsync<{name}, {mutable}>(model.Mutate(), changes, cancellationToken)"),
+            ("UpdateAsync<T>", $"this {mutable} model, Database<T> database", "database.UpdateAsync(model, cancellationToken: cancellationToken)"),
+            // Immutable Save deliberately remains an Update alias, including its null behavior.
+            ("SaveAsync", $"this {name} model, {action}", "model.UpdateAsync(changes, cancellationToken)"),
+            ("SaveAsync", $"this {name} model, {action}, Transaction transaction", "model.UpdateAsync(changes, transaction, cancellationToken)"),
+            ("SaveAsync<T>", $"this Database<T> database, {name} model, {action}", $"{name}Extensions.UpdateAsync(database, model, changes, cancellationToken)"),
+            ("SaveAsync", $"this Transaction transaction, {name} model, {action}", "model.UpdateAsync(changes, transaction, cancellationToken)"),
+            ("SaveAsync<T>", $"this {name} model, {action}, Database<T> database", $"{name}Extensions.UpdateAsync(database, model, changes, cancellationToken)"),
+            ("SaveAsync<T>", $"this {mutable} model, Database<T> database", "database.SaveAsync(model, cancellationToken: cancellationToken)"),
+            ("SaveAsync", $"this {mutable} model, {action}, Transaction transaction", $"transaction.SaveAsync<{name}, {mutable}>(model, changes, cancellationToken)"),
+            ("SaveAsync<T>", $"this {mutable} model, {action}, Database<T> database", $"{mutable}.ExecuteOwnedMutationAsync(database.Provider, model, changes, null, cancellationToken)"),
+            ("SaveAsync", $"this {mutable} model, Transaction transaction", "transaction.SaveAsync(model, cancellationToken)"),
+            ("SaveAsync", $"this Transaction transaction, {mutable} model, {action}", $"transaction.SaveAsync<{name}, {mutable}>(model, changes, cancellationToken)")
+        };
+        foreach (var method in methods)
+        {
+            var constraint = method.Name.EndsWith("<T>", StringComparison.Ordinal) ? " where T : class, IDatabaseModel<T>" : "";
+            yield return $"{namespaceTab}{tab}/// <summary>Executes a typed asynchronous mutation; local changes run synchronously before suspension.</summary>";
+            yield return $"{namespaceTab}{tab}/// <remarks>Database and source-derived helpers own completion and cleanup. Explicit transactions remain caller-owned.</remarks>";
+            yield return $"{namespaceTab}{tab}public static global::System.Threading.Tasks.Task<{name}> {method.Name}({method.Parameters}, {token}){constraint} =>";
+            yield return $"{namespaceTab}{tab}{tab}{method.Body};";
+        }
     }
 
     private string GetConstructorParam(ValueProperty property)
@@ -1565,6 +1735,9 @@ public class GeneratorFileFactory
 
     private string GetCsTypeName(ValueProperty property)
     {
+        if (Options.PropertyAliases.TryGetValue(property, out var aliases) && aliases.DeclarationName != null)
+            return aliases.DeclarationName;
+
         string name = string.Empty;
 
         if (property.EnumProperty?.DeclaredInClass == true)
@@ -1590,24 +1763,35 @@ public class GeneratorFileFactory
             ? $"global::Mutable{csType.Name}"
             : $"global::{csType.Namespace}.Mutable{csType.Name}";
 
+    private string GetNullableSuffix(ValueProperty property)
+    {
+        // A disabled file still needs Nullable<T> for value types. A reference
+        // annotation here would give CS8669 even though SQL NULL is allowed.
+        if (!Options.UseNullableReferenceTypes)
+        {
+            var isReference = Options.PropertyAliases.TryGetValue(property, out var aliases) && aliases.Type.HasValue
+                ? aliases.IsReferenceType
+                : MetadataTypeConverter.GetType(property.CsType.Name)?.IsValueType == false;
+            if (isReference)
+                return "";
+        }
+
+        return "?";
+    }
+
     private string GetImmutablePropertyNullable(ValueProperty property)
     {
-        return IsImmutablePropertyNullable(property) ? "?" : "";
+        return IsImmutablePropertyNullable(property) ? GetNullableSuffix(property) : "";
     }
 
     private string GetMutablePropertyNullable(ValueProperty property)
     {
-        return IsInterfacePropertyNullable(property) ? "?" : "";
+        return IsInterfacePropertyNullable(property) ? GetNullableSuffix(property) : "";
     }
 
     private string GetMutablePropertyRequired(ValueProperty property)
     {
         return IsMutablePropertyRequired(property) ? "required " : "";
-    }
-
-    private string GetImmutableFieldNullable(ValueProperty property)
-    {
-        return IsImmutableFieldNullable(property) ? "?" : "";
     }
 
     private string GetUseNullableReferenceTypes()
@@ -1617,7 +1801,7 @@ public class GeneratorFileFactory
 
     private string GetInterfacePropertyNullable(ValueProperty property)
     {
-        return IsInterfacePropertyNullable(property) ? "?" : "";
+        return IsInterfacePropertyNullable(property) ? GetNullableSuffix(property) : "";
     }
 
     private bool IsInterfacePropertyNullable(ValueProperty property)
@@ -1645,15 +1829,6 @@ public class GeneratorFileFactory
     private bool IsImmutableGetterNullable(ValueProperty property)
     {
         return !Options.UseNullableReferenceTypes || IsImmutablePropertyNullable(property);
-    }
-
-    private bool IsImmutableFieldNullable(ValueProperty property)
-    {
-        return Options.UseNullableReferenceTypes
-            || property.CsNullable
-            || property.EnumProperty.HasValue
-            || MetadataTypeConverter.IsCsTypeNullable(property.CsType.Name)
-            || !MetadataTypeConverter.IsKnownCsType(property.CsType.Name);
     }
 
     private static string? GetDocumentationComment(IEnumerable<Attribute> attributes)

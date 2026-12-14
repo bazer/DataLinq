@@ -23,7 +23,8 @@ public sealed class ModelGenerator : IIncrementalGenerator
     private const string GeneratorName = "DataLinqSourceGenerator";
     private static readonly IGeneratorDatabaseValidator[] validators =
     [
-        new DefaultValueCompatibilityValidator()
+        new DefaultValueCompatibilityValidator(),
+        new AsyncNavigationCompatibilityValidator()
     ];
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -39,6 +40,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
 
     private void InitializeCore(IncrementalGeneratorInitializationContext context)
     {
+        ServiceGenerator.Initialize(context);
         IncrementalValuesProvider<ModelDeclarationInput> modelDeclarations = context.SyntaxProvider
             .CreateSyntaxProvider(
                 predicate: static (node, _) => IsModelDeclaration(node),
@@ -135,8 +137,11 @@ public sealed class ModelGenerator : IIncrementalGenerator
             var enumSyntaxTrees = enumDeclarations.Select(static declaration => declaration.Syntax).ToImmutableArray();
             var typeAttributes = declarations.SelectMany(static declaration => declaration.TypeAttributes)
                 .ToDictionary(static item => item.Key, static item => item.Value);
+            var aliases = declarations.SelectMany(static declaration => declaration.Aliases)
+                .ToDictionary(static item => item.Key, static item => item.Value);
             var metadataFactory = new MetadataFromModelsFactory(new MetadataFromInterfacesFactoryOptions
             {
+                PropertyAliases = aliases,
                 TypeAttributeResolver = attribute => typeAttributes.TryGetValue(attribute, out var value) ? value : null
             });
             return metadataFactory.ReadSyntaxTrees(syntaxTrees, enumSyntaxTrees).ToImmutableArray();
@@ -184,6 +189,8 @@ public sealed class ModelGenerator : IIncrementalGenerator
             var validationContext = new GeneratorValidationContext();
             foreach (var validator in validators)
                 validator.Validate(database, compilation, cancellationToken, diagnostics.Add, validationContext);
+            if (validationContext.StopGeneration)
+                return new PreparedDatabaseInput(null, diagnostics);
 
             var resolvedEnumDefaultValues = ResolveEnumDefaultValues(database, compilation,
                 cancellationToken, validationContext.SuppressedDefaultValueProperties);
@@ -201,14 +208,18 @@ public sealed class ModelGenerator : IIncrementalGenerator
                     compilation,
                     cancellationToken);
 
+            var propertyAliases = PropertyAliasResolver.BindToProperties(database, declarations);
+
             GeneratorFileFactoryOptions CreateOptions(bool nullableReferenceTypes) => new()
             {
                 UseNullableReferenceTypes = nullableReferenceTypes,
+                PropertyAliases = propertyAliases,
                 RuntimeValuePropertyTypeNames = runtimeValuePropertyTypeNames,
                 SuppressedDefaultValueProperties = validationContext.SuppressedDefaultValueProperties,
                 ResolvedEnumDefaultValues = resolvedEnumDefaultValues,
                 ReadSourceConstructorModelTypeNames = readSourceConstructorModelTypeNames,
                 SupportsReadSourceDatabaseConstruction = supportsReadSourceDatabaseConstruction,
+                AsyncNavigationOverrides = validationContext.AsyncNavigationOverrides,
             };
 
             var databaseNullableContext = ResolveDatabaseNullableReferenceTypes(database, compilation, useNullableReferenceTypes);

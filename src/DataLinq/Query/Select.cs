@@ -1,17 +1,18 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
-using DataLinq.Diagnostics;
+using DataLinq.Execution;
 using DataLinq.Instances;
+using DataLinq.Interfaces;
 using DataLinq.Metadata;
 using DataLinq.Mutation;
 
 namespace DataLinq.Query;
 
-public class Select<T> : IQuery
+public partial class Select<T> : IQuery
 {
     protected readonly SqlQuery<T> query;
     public SqlQuery<T> Query => query;
@@ -44,10 +45,19 @@ public class Select<T> : IQuery
         return sql;
     }
 
-    private Sql RenderSql(string? paramPrefix)
+    private Sql RenderSql(string? paramPrefix, IReadOnlyList<ColumnDefinition>? projection = null)
     {
         var sql = new Sql().AddText("SELECT ");
-        AddSelectedColumns(sql);
+        if (projection is null) AddSelectedColumns(sql);
+        else
+        {
+            for (var i = 0; i < projection.Count; i++)
+            {
+                AddColumnSeparator(sql, i);
+                AddColumnPrefix(sql, string.IsNullOrWhiteSpace(query.Alias) ? null : query.Alias);
+                SqlIdentifier.Append(sql, projection[i].DbName, query.EscapeCharacter);
+            }
+        }
         sql.AddText(" FROM ");
         AddSource(sql);
         query.GetJoins(sql, paramPrefix);
@@ -139,19 +149,47 @@ public class Select<T> : IQuery
     public IEnumerable<IDataLinqDataReader> ReadReader()
         => ReadReader(CancellationToken.None);
 
-    internal IEnumerable<IDataLinqDataReader> ReadReader(CancellationToken cancellationToken)
+    internal IEnumerable<IDataLinqDataReader> ReadReader(
+        CancellationToken cancellationToken, TransactionOperationGate.Step? owner = null) =>
+        DataSourceAccess.ReadSequence(query.DataSource, "read query rows",
+            step => ReadReaderCore(cancellationToken, step), owner, cancellationToken);
+
+    private IEnumerable<IDataLinqDataReader> ReadReaderCore(
+        CancellationToken cancellationToken, TransactionOperationGate.Step? owner)
     {
-        DataSourceAccess.EnsureReadAllowed(query.DataSource, "read query rows");
-        cancellationToken.ThrowIfCancellationRequested();
-        using var command = ToDbCommand();
-        cancellationToken.ThrowIfCancellationRequested();
-        using var reader = query.DataSource.DatabaseAccess.ExecuteReader(command);
+        using var read = DataSourceAccess.BeginRead(
+            query.DataSource, "read query rows", owner, cancellationToken);
+        using var resources = new ReadCommandResources((query.DataSource as Transaction)?.TransactionID,
+            ReadExecutionIdentity.Capture(query.DataSource, ExecutionOperationKind.Query, owner), cancellationToken);
+        IDataLinqDataReader reader;
+        var stage = ExecutionFailureStage.Validation;
+        try
+        {
+            var command = resources.OwnCommand(ToDbCommand());
+            cancellationToken.ThrowIfCancellationRequested();
+            stage = ExecutionFailureStage.CommandExecution;
+            reader = resources.OwnReader(SyncCommandDispatch.ExecuteReader(query.DataSource.DatabaseAccess, command, owner ?? read?.Step));
+        }
+        catch (Exception failure)
+        {
+            resources.RecordFailure(failure, stage);
+            throw;
+        }
 
         while (true)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var hasRow = reader.ReadNextRow();
-            cancellationToken.ThrowIfCancellationRequested();
+            bool hasRow;
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                hasRow = reader.ReadNextRow();
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            catch (Exception failure)
+            {
+                resources.RecordFailure(failure, ExecutionFailureStage.RowLoading);
+                throw;
+            }
             if (!hasRow)
                 yield break;
 
@@ -159,39 +197,92 @@ public class Select<T> : IQuery
         }
     }
 
-    public IEnumerable<RowData> ReadRows()
-    {
-        // Resolve the actual columns being fetched to ensure the RowData 
-        // reader aligns with the DataReader's fields.
-        var columnsToRead = GetColumnsToRead();
+    public IEnumerable<RowData> ReadRows() => ReadRows(owner: null);
 
-        foreach (var reader in ReadReader())
-            yield return new RowData(
-                reader,
-                query.Table,
-                columnsToRead,
-                true,
-                $"sql:{query.DataSource.Provider.DatabaseType}:select-rows");
+    internal IEnumerable<RowData> ReadRows(TransactionOperationGate.Step? owner) =>
+        DataSourceAccess.ReadSequence(query.DataSource, "read query rows", ReadRowsCore, owner);
+
+    private IEnumerable<RowData> ReadRowsCore(TransactionOperationGate.Step? owner)
+    {
+        // Conversion must report before unwinding reader ownership. Projecting a
+        // yielded reader through foreach would let Dispose replace that failure.
+        using var resources = new ReadCommandResources((query.DataSource as Transaction)?.TransactionID,
+            ReadExecutionIdentity.Capture(query.DataSource, ExecutionOperationKind.Query, owner));
+        IReadOnlyList<ColumnDefinition> columnsToRead;
+        IDataLinqDataReader reader;
+        var stage = ExecutionFailureStage.Validation;
+        try
+        {
+            columnsToRead = GetColumnsToRead();
+            var command = resources.OwnCommand(ToDbCommand());
+            stage = ExecutionFailureStage.CommandExecution;
+            reader = resources.OwnReader(SyncCommandDispatch.ExecuteReader(query.DataSource.DatabaseAccess, command, owner));
+        }
+        catch (Exception failure) { resources.RecordFailure(failure, stage); throw; }
+
+        while (true)
+        {
+            RowData? row = null;
+            stage = ExecutionFailureStage.RowLoading;
+            try
+            {
+                if (reader.ReadNextRow())
+                {
+                    stage = ExecutionFailureStage.Materialization;
+                    row = new RowData(reader, query.Table, columnsToRead, true,
+                        $"sql:{query.DataSource.Provider.DatabaseType}:select-rows");
+                }
+            }
+            catch (Exception failure) { resources.RecordFailure(failure, stage); throw; }
+            if (row is null) yield break;
+            yield return row;
+        }
     }
 
     public RowData? ReadFirstRow()
+        => ReadFirstRow(owner: null);
+
+    internal RowData? ReadFirstRow(TransactionOperationGate.Step? owner)
     {
-        DataSourceAccess.EnsureReadAllowed(query.DataSource, "read the first query row");
-        // Resolve the actual columns being fetched to ensure the RowData
-        // reader aligns with the DataReader's fields.
-        var columnsToRead = GetColumnsToRead();
+        using var diagnostics = ExecutionFailureScope.Begin();
+        using var read = DataSourceAccess.BeginRead(query.DataSource, "read the first query row", owner, operationKind: ExecutionOperationKind.Query);
+        try
+        {
+            using var resources = new ReadCommandResources((query.DataSource as Transaction)?.TransactionID,
+                ReadExecutionIdentity.Capture(query.DataSource, ExecutionOperationKind.Query, owner));
+            var stage = ExecutionFailureStage.Validation;
+            try
+            {
+                // Resolve the actual columns being fetched to ensure the RowData
+                // reader aligns with the DataReader's fields.
+                var columnsToRead = GetColumnsToRead();
 
-        using var command = query.DataSource.Provider.ToDbCommand(this);
-        using var reader = query.DataSource.DatabaseAccess.ExecuteReader(command);
+                var command = resources.OwnCommand(query.DataSource.Provider.ToDbCommand(this));
+                stage = ExecutionFailureStage.CommandExecution;
+                var reader = resources.OwnReader(SyncCommandDispatch.ExecuteReader(query.DataSource.DatabaseAccess, command, owner ?? read?.Step));
+                stage = ExecutionFailureStage.RowLoading;
 
-        return reader.ReadNextRow()
-            ? new RowData(
-                reader,
-                query.Table,
-                columnsToRead,
-                true,
-                $"sql:{query.DataSource.Provider.DatabaseType}:select-first-row")
-            : null;
+                if (!reader.ReadNextRow())
+                    return null;
+                stage = ExecutionFailureStage.Materialization;
+                return new RowData(
+                        reader,
+                        query.Table,
+                        columnsToRead,
+                        true,
+                        $"sql:{query.DataSource.Provider.DatabaseType}:select-first-row");
+            }
+            catch (Exception failure)
+            {
+                resources.RecordFailure(failure, stage);
+                throw;
+            }
+        }
+        catch (Exception failure)
+        {
+            read?.ReportFailure(failure);
+            throw;
+        }
     }
 
     private IReadOnlyList<ColumnDefinition> GetColumnsToRead()
@@ -241,7 +332,8 @@ public class Select<T> : IQuery
 
     public IEnumerable<DataLinqKey> ReadKeys()
     {
-        return KeyFactory.GetKeys(this, query.Table.PrimaryKeyColumns);
+        return DataSourceAccess.ReadSequence(query.DataSource, "read query keys",
+            owner => KeyFactory.GetKeys(this, query.Table.PrimaryKeyColumns, owner));
     }
 
     //public IEnumerable<DataLinqKey> ReadForeignKeys(ColumnIndex foreignKeyIndex)
@@ -252,11 +344,16 @@ public class Select<T> : IQuery
     //}
 
     public IEnumerable<(DataLinqKey fk, DataLinqKey[] pks)> ReadPrimaryAndForeignKeys(ColumnIndex foreignKeyIndex)
+        => DataSourceAccess.ReadSequence(query.DataSource, "read query key groups",
+            owner => ReadPrimaryAndForeignKeysCore(foreignKeyIndex, owner));
+
+    private IEnumerable<(DataLinqKey fk, DataLinqKey[] pks)> ReadPrimaryAndForeignKeysCore(
+        ColumnIndex foreignKeyIndex, TransactionOperationGate.Step? owner)
     {
         var columnsToRead = GetPrimaryAndForeignKeyColumns(foreignKeyIndex);
         var primaryKeysByForeignKey = new Dictionary<DataLinqKey, List<DataLinqKey>>();
 
-        foreach (var reader in ReadReader())
+        foreach (var reader in ReadReader(default, owner))
         {
             var row = new RowData(
                 reader,
@@ -300,183 +397,119 @@ public class Select<T> : IQuery
     }
 
     public IEnumerable<V> ExecuteAs<V>() =>
-        Execute().Select(x => (V)x);
+        DataSourceAccess.ReadSequence(query.DataSource, "execute a typed entity query",
+            owner => WithQueryTelemetry(ExecuteRowsCore(owner).Select(x => (V)x), owner));
 
-    public IEnumerable<IImmutableInstance> Execute()
+    public IEnumerable<IImmutableInstance> Execute() => Execute(owner: null);
+
+    internal IEnumerable<IImmutableInstance> Execute(TransactionOperationGate.Step? owner) =>
+        DataSourceAccess.ReadSequence(query.DataSource, "execute an entity query",
+            step => WithQueryTelemetry(ExecuteRowsCore(step), step), owner);
+
+    private IEnumerable<V> WithQueryTelemetry<V>(IEnumerable<V> rows, TransactionOperationGate.Step? owner) =>
+        new SyncQueryEnumerable<V>(rows, QueryTelemetryContext.Capture(query.DataSource, query.Table.DbName),
+            ReadExecutionIdentity.Capture(query.DataSource, ExecutionOperationKind.Query, owner),
+            (query.DataSource as Transaction)?.TransactionID);
+
+    private IEnumerable<IImmutableInstance> ExecuteRowsCore(TransactionOperationGate.Step? owner)
     {
-        var telemetryContext = DataLinqTelemetryContext.FromProvider(query.DataSource.Provider);
-        var activity = DataLinqTelemetry.StartQueryActivity(
-            telemetryContext,
-            query.Table.DbName,
-            "entity",
-            query.DataSource is Mutation.Transaction);
-        var startedAt = Stopwatch.GetTimestamp();
-        var succeeded = false;
-
-        DataLinqMetrics.RecordEntityQueryExecution(query.DataSource.Provider);
-
-        try
+        DataSourceAccess.EnsureReadAllowed(query.DataSource, "execute an entity query", owner);
+        if (query.Table.PrimaryKeyColumns.Length != 0)
         {
-            if (query.Table.PrimaryKeyColumns.Length != 0)
-            {
-                var tableCache = query.DataSource.Provider.GetTableCache(query.Table);
+            var tableCache = query.DataSource.Provider.GetTableCache(query.Table);
 
-                if (query.TryGetSimpleScalarPrimaryKey(out var simpleScalarKey) &&
-                    tableCache.TryGetRowFromProviderKeyValue(simpleScalarKey, query.DataSource, out var scalarRow))
-                {
-                    if (scalarRow is not null)
-                        yield return scalarRow;
-                }
-                else if (query.TryGetSimplePrimaryKey() is DataLinqKey simpleKey)
-                {
-                    var row = tableCache.GetRow(simpleKey, query.DataSource);
-                    if (row is not null)
-                        yield return row;
-                }
-                else if (!query.HasDerivedSource &&
-                    !query.HasJoins &&
-                    tableCache.TryGetRowsFromScalarPrimaryKeyQuery(this, query.DataSource, out var providerKeyRows))
-                {
-                    foreach (var row in providerKeyRows)
-                        yield return row;
-                }
-                else
-                {
-                    this.What(query.Table.PrimaryKeyColumns);
-                    var keys = this.ReadKeys().ToArray();
-                    // The database has already applied ordering, collation, and paging.
-                    // Replay that key sequence instead of sorting cached models in the CLR.
-                    foreach (var row in tableCache.GetRows(keys, query.DataSource))
-                        yield return row;
-                }
+            if (query.TryGetSimpleScalarPrimaryKey(out var simpleScalarKey) &&
+                tableCache.TryGetRowFromProviderKeyValue(simpleScalarKey, query.DataSource, out var scalarRow, owner))
+            {
+                if (scalarRow is not null)
+                    yield return scalarRow;
+            }
+            else if (query.TryGetSimplePrimaryKey() is DataLinqKey simpleKey)
+            {
+                var row = tableCache.GetRow(simpleKey, query.DataSource, owner);
+                if (row is not null)
+                    yield return row;
+            }
+            else if (!query.HasDerivedSource &&
+                !query.HasJoins &&
+                tableCache.TryGetRowsFromScalarPrimaryKeyQuery(this, query.DataSource, out var providerKeyRows, owner))
+            {
+                foreach (var row in providerKeyRows)
+                    yield return row;
             }
             else
             {
-                foreach (var rowData in this.ReadRows())
-                    yield return InstanceFactory.NewImmutableRow(rowData, query.DataSource);
+                this.What(query.Table.PrimaryKeyColumns);
+                var keys = KeyFactory.GetKeys(this, query.Table.PrimaryKeyColumns, owner).ToArray();
+                // The database has already applied ordering, collation, and paging.
+                // Replay that key sequence instead of sorting cached models in the CLR.
+                foreach (var row in tableCache.GetRows(keys, query.DataSource, owner: owner))
+                    yield return row;
             }
-
-            succeeded = true;
         }
-        finally
+        else
         {
-            var duration = Stopwatch.GetElapsedTime(startedAt);
-            DataLinqTelemetry.RecordQueryExecution(
-                telemetryContext,
-                query.Table.DbName,
-                "entity",
-                query.DataSource is Mutation.Transaction,
-                succeeded,
-                duration);
-
-            if (activity is not null)
-            {
-                if (!succeeded)
-                    activity.SetStatus(ActivityStatusCode.Error);
-
-                activity.SetTag("datalinq.outcome", succeeded ? "success" : "failure");
-                activity.Dispose();
-            }
+            foreach (var rowData in this.ReadRows(owner))
+                yield return InstanceFactory.NewImmutableRow(rowData, query.DataSource);
         }
     }
 
     public V ExecuteScalar<V>()
         => ExecuteScalar<V>(CancellationToken.None);
 
-    internal V ExecuteScalar<V>(CancellationToken cancellationToken)
-    {
-        DataSourceAccess.EnsureReadAllowed(query.DataSource, "execute a scalar query");
-        cancellationToken.ThrowIfCancellationRequested();
-        var telemetryContext = DataLinqTelemetryContext.FromProvider(query.DataSource.Provider);
-        var activity = DataLinqTelemetry.StartQueryActivity(
-            telemetryContext,
-            query.Table.DbName,
-            "scalar",
-            query.DataSource is Mutation.Transaction);
-        var startedAt = Stopwatch.GetTimestamp();
-        var succeeded = false;
-
-        DataLinqMetrics.RecordScalarQueryExecution(query.DataSource.Provider);
-
-        try
-        {
-            using var command = query.DataSource.Provider.ToDbCommand(this);
-            cancellationToken.ThrowIfCancellationRequested();
-            var result = query.DataSource.DatabaseAccess.ExecuteScalar<V>(command);
-            succeeded = true;
-            return result;
-        }
-        catch (Exception exception)
-        {
-            DataLinqTelemetry.RecordException(activity, exception);
-            throw;
-        }
-        finally
-        {
-            var duration = Stopwatch.GetElapsedTime(startedAt);
-            DataLinqTelemetry.RecordQueryExecution(
-                telemetryContext,
-                query.Table.DbName,
-                "scalar",
-                query.DataSource is Mutation.Transaction,
-                succeeded,
-                duration);
-
-            if (activity is not null)
-            {
-                activity.SetTag("datalinq.outcome", succeeded ? "success" : "failure");
-                activity.Dispose();
-            }
-        }
-    }
+    internal V ExecuteScalar<V>(CancellationToken cancellationToken, TransactionOperationGate.Step? owner = null)
+        => ExecuteScalarCore(cancellationToken, owner,
+            static (access, command, step) => SyncCommandDispatch.ExecuteScalar<V>(access, command, step));
 
     public object? ExecuteScalar()
         => ExecuteScalar(CancellationToken.None);
 
-    internal object? ExecuteScalar(CancellationToken cancellationToken)
+    internal object? ExecuteScalar(CancellationToken cancellationToken, TransactionOperationGate.Step? owner = null)
+        => ExecuteScalarCore(cancellationToken, owner,
+            static (access, command, step) => SyncCommandDispatch.ExecuteScalar(access, command, step));
+
+    private V ExecuteScalarCore<V>(CancellationToken cancellationToken, TransactionOperationGate.Step? owner,
+        Func<IDatabaseAccess, IDbCommand, TransactionOperationGate.Step?, V> execute)
     {
-        DataSourceAccess.EnsureReadAllowed(query.DataSource, "execute a scalar query");
-        cancellationToken.ThrowIfCancellationRequested();
-        var telemetryContext = DataLinqTelemetryContext.FromProvider(query.DataSource.Provider);
-        var activity = DataLinqTelemetry.StartQueryActivity(
-            telemetryContext,
-            query.Table.DbName,
-            "scalar",
-            query.DataSource is Mutation.Transaction);
-        var startedAt = Stopwatch.GetTimestamp();
-        var succeeded = false;
-
-        DataLinqMetrics.RecordScalarQueryExecution(query.DataSource.Provider);
-
+        using var diagnostics = ExecutionFailureScope.Begin();
+        using var read = DataSourceAccess.BeginRead(
+            query.DataSource, "execute a scalar query", owner, cancellationToken, ExecutionOperationKind.Query);
         try
         {
-            using var command = query.DataSource.Provider.ToDbCommand(this);
-            cancellationToken.ThrowIfCancellationRequested();
-            var result = query.DataSource.DatabaseAccess.ExecuteScalar(command);
-            succeeded = true;
+            var identity = ReadExecutionIdentity.Capture(query.DataSource, ExecutionOperationKind.Query, owner);
+            var execution = new SyncQueryExecution(QueryTelemetryContext.Capture(query.DataSource, query.Table.DbName, scalar: true),
+                identity, (query.DataSource as Transaction)?.TransactionID);
+            var caller = Activity.Current;
+            var succeeded = false;
+            V result = default!;
+            if (execution.Start())
+            {
+                var stage = ExecutionFailureStage.Validation;
+                try
+                {
+                    using var resources = new ReadCommandResources((query.DataSource as Transaction)?.TransactionID, identity, cancellationToken);
+                    try
+                    {
+                        var command = resources.OwnCommand(query.DataSource.Provider.ToDbCommand(this));
+                        stage = ExecutionFailureStage.CommandExecution;
+                        cancellationToken.ThrowIfCancellationRequested();
+                        result = execute(query.DataSource.DatabaseAccess, command, owner ?? read?.Step);
+                        resources.Dispose();
+                        succeeded = true;
+                    }
+                    catch (Exception failure) { resources.RecordFailure(failure, stage); throw; }
+                }
+                catch (Exception failure) { execution.RecordFailure(failure, stage); }
+            }
+            execution.Complete(succeeded);
+            execution.RestoreCurrent(caller);
+            execution.ThrowIfAny();
             return result;
         }
-        catch (Exception exception)
+        catch (Exception failure)
         {
-            DataLinqTelemetry.RecordException(activity, exception);
+            read?.ReportFailure(failure);
             throw;
-        }
-        finally
-        {
-            var duration = Stopwatch.GetElapsedTime(startedAt);
-            DataLinqTelemetry.RecordQueryExecution(
-                telemetryContext,
-                query.Table.DbName,
-                "scalar",
-                query.DataSource is Mutation.Transaction,
-                succeeded,
-                duration);
-
-            if (activity is not null)
-            {
-                activity.SetTag("datalinq.outcome", succeeded ? "success" : "failure");
-                activity.Dispose();
-            }
         }
     }
 

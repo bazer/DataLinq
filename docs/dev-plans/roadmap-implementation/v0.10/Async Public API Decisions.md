@@ -7,11 +7,13 @@
 
 **Target release:** 0.10 / A10 ([issue #107](https://github.com/bazer/DataLinq/issues/107)).
 
-**Last reviewed:** 2026-09-16.
+**Last reviewed:** 2026-11-01 (AAPI-107 refined by accepted W5-D07 to require known limitation reporting and narrow comparison handling; the 2026-10-31 AAPI-108/W5-D06 amendment and 2026-10-12 AAPI-33/AAPI-34 rollback-intent/admission clarifications remain unchanged. Other AAPI decisions unchanged).
 
 **Prerequisites:** The [W0 baseline and I/O audit](Implementation%20Order%20and%20Integration%20Plan.md#w0-baseline-and-io-inventory) and W1/W2 provider feasibility evidence remain required before implementation changes shared execution and freezes the complete public surface.
 
 **Authority:** The [release roadmap](README.md) owns scope. This record owns the accepted public async API decisions and remaining questions under D10-1/D10-2. The [implementation order](Implementation%20Order%20and%20Integration%20Plan.md) owns sequencing; the [release evidence plan](Release%20Evidence%20and%20Closeout%20Implementation%20Plan.md) owns verification.
+
+**T10 scope accepted on 2026-11-14.** The public `DataLinq.Testing` fixture uses the real SQLite runtime, transactional session callbacks and DI replacement. Existing collection-double and Memory compatibility checks continue in their original suites. W6 adds zero public mock types. [W6 contract](W6%20Testing%20Support.md)
 
 ## Purpose And Decision Boundary
 
@@ -236,7 +238,7 @@ IEnumerable<Salary> rows = relation.AsEnumerable();
 IEnumerable<KeyValuePair<DataLinqKey, Salary>> keyedRows = relation.AsKeyValuePairs();
 ```
 
-The framework `AsEnumerable()` returns the same relation as `IEnumerable<T>` without loading, copying, or creating a snapshot. Enumerating it follows the existing synchronous relation-loading path. `AsKeyValuePairs()` retains the old keyed operation: keys are the related rows' primary keys, including composite keys, not the parent relation's foreign key. Calling it may synchronously load rows and construct the frozen dictionary; it does not acquire a deferred-I/O guarantee from the rename. It promises no new ordering. `Values`, `Keys`, the indexer, `Get`, and `ToFrozenDictionary` keep their existing contracts. The rename did not itself repair mock stubs. As reviewed on 2026-09-08, commit `6e415b2f` separately completed synchronous relation-mock methods; T10 still owns async/test-helper follow-through.
+The framework `AsEnumerable()` returns the same relation as `IEnumerable<T>` without loading, copying, or creating a snapshot. Enumerating it follows the existing synchronous relation-loading path. `AsKeyValuePairs()` retains the old keyed operation: keys are the related rows' primary keys, including composite keys, not the parent relation's foreign key. Calling it may synchronously load rows and construct the frozen dictionary; it does not acquire a deferred-I/O guarantee from the rename. It promises no new ordering. `Values`, `Keys`, the indexer, `Get`, and `ToFrozenDictionary` keep their existing contracts. The rename did not itself repair mock stubs. As reviewed on 2026-09-08, commit `6e415b2f` separately completed synchronous relation-mock methods; retain compatibility checks for the existing collection double.
 
 Migration and compatibility requirements:
 
@@ -314,7 +316,7 @@ Implementation and compatibility requirements:
 
 **Accepted:** 2026-08-30. Generated `<PropertyName>Async(CancellationToken cancellationToken = default)` instance methods must be callable through the public model base type used by applications, not only the generated immutable implementation. Use an overridable implementation backed by shared relation loading, metadata, cache, and source ownership; never obtain the result by evaluating the synchronous navigation property first.
 
-Do not automatically add these methods to every generated model interface: those interfaces may also be implemented by mutable models. This is not an interface-first model rewrite or approval for separate generated test-shape interfaces. T10 builders/doubles must support the accepted public model navigation behavior without requiring a database.
+Do not automatically add these methods to every generated model interface: those interfaces may also be implemented by mutable models. This is not an interface-first model rewrite or approval for separate generated test-shape interfaces. T10 exercises generated navigation on models persisted in its SQLite fixture.
 
 If the generated name conflicts with a user-defined member or inheritance/overload rules make the intended call ambiguous, emit a focused generator diagnostic. Do not silently rename the accepted API or assume a user-defined method with a matching signature supplies DataLinq's loading contract. Audit inherited members and optional-token calls as well as direct name collisions.
 
@@ -329,7 +331,7 @@ If the generated name conflicts with a user-defined member or inheritance/overlo
 | Optional (`T?` / `ValueTask<T?>`) | Return `null` | Return the row | Cardinality failure |
 | Required (`T` / `ValueTask<T>`) | Clear relation-resolution failure | Return the row | Cardinality failure |
 
-A required reference with no usable foreign key or a dangling target must not silently return `null`. The generated getter currently suppresses nullable analysis on the underlying nullable value; that suppression is not a runtime check. Preserve duplicate-target detection instead of choosing an arbitrary first row. See [generator output construction](../../../../src/DataLinq.SharedCore/Factories/Generator/GeneratorFileFactory.cs) and [reference resolution](../../../../src/DataLinq/Instances/ImmutableForeignKey.cs).
+A required reference with no usable foreign key or a dangling target must not silently return `null`. The previous generated getter suppressed nullable analysis on the underlying nullable value; that suppression was not a runtime check. The [W1 synchronous correction](W1%20Required%20Reference%20Validation.md) now validates the resolved value and retains duplicate-target detection instead of choosing an arbitrary first row. Generated async navigation remains a later implementation gate. See [generator output construction](../../../../src/DataLinq.SharedCore/Factories/Generator/GeneratorFileFactory.cs) and [reference resolution](../../../../src/DataLinq/Instances/ImmutableForeignKey.cs).
 
 This corrects navigation behavior, not general key-lookup semantics: a nullable `Get`/`GetAsync` miss remains nullable. The lower-level reference holder may likewise represent absence, provided required navigation enforces the contract before returning to its caller.
 
@@ -339,7 +341,7 @@ Requirements:
 - Keep optional missing-reference behavior nullable, including absent keys and missing targets; validate scalar/composite and converted-key cases against relation metadata.
 - Resolve through shared loading/validation behavior. Nullability enforcement must not add a second load, and async validation must not call a synchronous getter after awaiting.
 - Report the affected model/relation clearly. Exact exception types and diagnostic details must be selected during the compatibility review, rather than invented independently by sync and async paths. Cancellation and provider failures keep their own meaning.
-- T10 reference/graph helpers must reproduce optional, required-missing, and duplicate-target outcomes. A test double must not make an invalid required graph look valid by returning `null`.
+- Exercise optional, required-missing and duplicate-target outcomes through the runtime. T10 uses real SQLite navigation for states permitted by its enforced constraints. Controlled runtime tests cover the remaining cases.
 - Document the deliberate sync behavior change in 0.10 migration/release evidence. Existing consumers relying on a broken required reference yielding `null` must correct the data or declare the relationship optional. Do not relax the public annotation to preserve the bug or treat this as permission for unrelated lookup changes.
 
 **Owner/gate:** A10 owns the sync/async runtime and generator correction, with T10 parity and explicit compatibility evidence. Record the plan now; implementation still follows W0/W1/W2 and the agreed public-surface gate.
@@ -659,6 +661,8 @@ Guide asynchronous transaction work to `CommitAsync`. The current synchronous ge
 
 **Accepted:** 2026-09-04. A `CommitAsync` helper owns its transaction lifecycle. Invoke its callback once and await the returned task; never automatically retry/replay it. The callback borrows the transaction for operations and may pass it to application services. Reject callback attempts to commit, roll back, or dispose the helper-owned transaction before those actions reach the provider. Applications needing manual completion use `Transaction()`.
 
+**W4 extension, 2026-10-01:** [H10-3](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#h10-3-explicit-composable-units-of-work) adds a participant request to veto commit without physically rolling back or disposing the borrowed transaction. This planned business rollback state is distinct from execution poisoning. It preserves owner-only completion and the existing `CommitAsync` success-means-commit contract; a veto makes that helper fail rather than return ordinary success after rollback.
+
 Transaction operations started by the callback must finish before the callback returns. AAPI-36 and AAPI-38 settle private helper ownership and recovery for unfinished operations/readers and escaped work, including the limits of detecting unawaited completed tasks. Do not commit while tracked work remains active.
 
 | Cancellation boundary | Required behavior |
@@ -678,6 +682,8 @@ Swallowing a mutation failure inside the callback cannot repair a poisoned trans
 
 **Accepted:** 2026-09-04. Deliver callback `TResult` only after callback execution, commit, required finalization, and cleanup have all succeeded. Returning a value from the callback is an intermediate step; a known-committed cleanup failure is reported under AAPI-24 through AAPI-26 instead of returning ordinary success.
 
+**Optional result-aware helper, amended 2026-10-12:** [H10-3](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#explicit-rollback-intent-and-optional-results) accepts ordinary/custom/native/no-value service returns, with explicit `RequestRollback` as the application-level veto. General owning helpers report a veto by exception after rollback/cleanup. An explicitly selected result-aware convenience may instead return a valid business rollback outcome after an actual veto, confirmed rollback (or no provider work started), and successful cleanup. It must not infer a request from returned data. Invalid optional-result inspection may throw but does not independently poison the transaction; caught exceptions leave completion subject to the explicit veto and existing runtime integrity/recovery checks. This does not change `CommitAsync` semantics, convert operational failures/cancellation into business results, or return before required cleanup. Participant returns remain provisional; only the outer owner completes the shared transaction.
+
 Prefer materialized immutable rows, lists/arrays, keys, scalars, and application DTOs. Callers must materialize deferred work bound to the helper's transaction inside the callback. The helper does not automatically enumerate arbitrary returned sequences, inspect whole result graphs, or secretly keep the transaction alive. Deferred work against an independent database root is not thereby made transaction-bound.
 
 Returning immutable rows remains valid, including the accepted later relation transitions to committed reads under AAPI-20 when their source/lifecycle checks permit it. Do not impose a blanket post-transaction invalidity rule on all returned entities. The helper returns completed work and releases its transaction; it does not return an ongoing transaction session.
@@ -689,6 +695,8 @@ Returning immutable rows remains valid, including the accepted later relation tr
 **Accepted:** 2026-09-04. Permit one active managed execution operation per transaction, shared by synchronous and asynchronous APIs. Reject a conflicting call immediately with `InvalidOperationException`; do not implicitly queue it. Cover queries, transaction-bound relation execution, mutations, initialization, and transaction completion, including warm-cache execution. The diagnostic identifies the transaction and attempted/active operations; exact public diagnostic access remains subject to OAPI-7.
 
 Rejecting the second call must neither cancel nor poison the first operation. Preserve ordinary argument/lifecycle validation and AAPI-21's cancellation precedence. Local immutable property reads and processing already materialized collections do not become transaction execution. Independent database-root operations remain eligible for concurrency with independently owned execution resources; do not introduce a database-wide execution lock.
+
+**H10 clarification, 2026-10-12:** [rollback-request admission](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#rollback-request-admission) is a synchronous in-memory state change, not a second execution operation. Accept it during an active command/reader without interrupting that work; normal return guarantees the veto, while requests after completion admission or helper closure throw. Coordinate it with execution/completion admission so a request cannot appear accepted too late to prevent commit. After acceptance, reject new execution but allow already admitted work and its reader to finish under existing ownership, cancellation, overlap, and cleanup rules. AAPI-38's helper-closure/unfinished-work recovery still applies. This planned W4 control-state path does not relax ordinary execution or disposal overlap rejection.
 
 **Owner/gate:** A10, D10-1/D10-2; deterministic W1/W2 tests cover sync/async overlap, warm/cold execution, initialization and completion, diagnostics, unchanged first-operation behavior, and independent database-root concurrency.
 
@@ -991,7 +999,7 @@ The lower-level async reference capability returns a nullable result. Generated 
 
 Custom/test models can override the async method. Overriding only the synchronous property does not authorize an async fallback through it. Generated member collisions produce a focused error-severity diagnostic in the existing `DLG` family. Audit inherited members, optional-token signatures, and incompatible preexisting methods; do not silently rename or assume a matching user method fulfills the generated contract. The exact numeric diagnostic code remains an implementation inventory choice.
 
-**Owner/gate:** A10 with T10 consultation, D10-1/D10-2; verify scalar/composite/converted keys, nullable/required/missing/duplicate references, interface/concrete/custom dispatch, shared warm/cold/invalidation state, generated inheritance/collisions, and migration evidence for the synchronous required-reference correction. These are planned contracts, not claims that current generated getters already enforce them.
+**Owner/gate:** A10 with T10 consultation, D10-1/D10-2; verify scalar/composite/converted keys, nullable/required/missing/duplicate references, interface/concrete/custom dispatch, shared warm/cold/invalidation state, generated inheritance/collisions, and migration evidence for the synchronous required-reference correction. [Synchronous enforcement evidence](W1%20Required%20Reference%20Validation.md) is separate from the still-planned async navigation and T10 public helper contracts.
 
 ### AAPI-56: Mirror Lower-Level Execution With Verified Async Capability
 
@@ -1298,7 +1306,7 @@ Share lookup logic while forwarding cancellation through lookup/materialization 
 
 **Accepted:** 2026-09-14. This async slice does not add Memory relation navigation, a Memory/neutral-source prepared-query execution overload, or an SQL-capable interface implementation on Memory. Public [prepared execution](../../../../src/DataLinq/Linq/PreparedQuery.cs) retains its existing `IDataSourceAccess<TDatabase>` source boundary. Shared internal query plans do not imply a public Memory prepared-query execution contract.
 
-Async ordinary Memory queries and AAPI-75 lookup are supported without those additions. Preserve T10's standalone async relation graph/test doubles: providing an explicitly constructed graph is separate from supplying Memory backend navigation. Queryable fixtures use the actual Memory capability subset; prepared execution and provider ownership evidence use compatible execution sources. Any later Memory navigation/prepared-source proposal must address both sync and async behavior.
+Async ordinary Memory queries and AAPI-75 lookup are supported without those additions. Preserve the existing collection double and Memory capability checks. T10 uses real SQLite navigation and the W4 session. Any later Memory navigation/prepared-source proposal must address both sync and async behavior.
 
 **Owner/gate:** A10/T10, D10-1/D10-5; packed consumers prove the public source boundaries, standalone relation doubles retain accepted async behavior, and neither fixture convenience nor internal plan reuse invents unsupported Memory capabilities.
 
@@ -1730,13 +1738,13 @@ Retain the standard-settings interface getter and compatible constructor policy.
 
 ### AAPI-106: Runtime Validation Types And Immutable Result Construction
 
-**Accepted:** 2026-09-16. Resolves E04's supporting type placement and construction. Put `DataLinqSchemaValidator`, `DataLinqSchemaValidationOptions` and `DataLinqSchemaValidationResult` in `DataLinq.Validation` in the core package; put `DataLinqSchemaValidationException` in `DataLinq.Exceptions` in core. Hosting registration/startup stays in the separate hosting package. Do not introduce core dependencies on hosting, Tools, CLI configuration or source parsing.
+**Accepted:** 2026-09-16; package placement amended by the user on 2026-09-30 through [H10-1](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#h10-1-integration-in-existing-packages). Resolves E04's supporting type placement and construction. Put `DataLinqSchemaValidator`, `DataLinqSchemaValidationOptions` and `DataLinqSchemaValidationResult` in `DataLinq.Validation` in the core package; put `DataLinqSchemaValidationException` in `DataLinq.Exceptions` in core. The earlier separate-hosting-package requirement is superseded: hosting registration/startup also belongs in `DataLinq`, organized under an extension namespace, with the required Microsoft.Extensions dependencies. Core must still avoid dependencies on ASP.NET Core, Tools, CLI configuration and source parsing. Validation behavior and W5 sequencing are unchanged.
 
 Reuse the existing shared comparer, difference and diagnostic types. Preserve Tools' public `SchemaValidationRunResult` and CLI behavior. Options are sealed, publicly parameterless-constructible and settable, then captured once before execution: `FailOnSeverity` defaults to `Error`, `TreatValidationIssuesAsFailures` to `true`, with nullable `CommandTimeout`, `Include` and `MetadataReaderLog`. AAPI-107 removes informational filtering from these options.
 
 The result is sealed, constructed internally and exposes getter-only `DatabaseName`, `DatabaseType`, `ModelTableCount`, `DatabaseTableCount`, `Differences`, `Issues`, `HasDifferences` and `HasFailures`. Preserve the exact property types in the [validation specification](../../providers-and-features/Schema%20Validation%20Hooks.md#31-public-surface). Copy read-only collection snapshots, including issue context messages. Keep existing difference references to finalized metadata without claiming deep graph cloning. Flags reflect the captured policy, never subsequent option changes.
 
-The sealed exception has `public DataLinqSchemaValidationException(DataLinqSchemaValidationResult result)`, rejects null and exposes that same result. Do not add a public arbitrary result builder, retain live provider/connection/options objects or add an automatic serialization contract. T10 uses its controlled fixtures.
+The sealed exception has `public DataLinqSchemaValidationException(DataLinqSchemaValidationResult result)`, rejects null and exposes that same result. Do not add a public arbitrary result builder, retain live provider/connection/options objects or add an automatic serialization contract. T10 exercises enabled validation on the SQLite fixture’s actual schema.
 
 **Owner/gate:** V10/A10, D10-4 with H10/T10 consultation; verify package references, public declarations, immutable capture and snapshots, result construction, exception identity and preserved Tools consumers.
 
@@ -1748,11 +1756,17 @@ The sealed exception has `public DataLinqSchemaValidationException(DataLinqSchem
 
 Cancellation, timeout, connection failure and incomplete/failed metadata acquisition remain operational failures under AAPI-66. `EnsureSchemaValid[Async]` throws the validation exception with the complete result only after a completed comparison fails policy. Do not cast between the differently ordered difference/diagnostic severity enums, parse log text into typed issues, or turn a failed metadata Option into a successful issue-only result. An empty issue list is appropriate when the successful reader supplies no typed issues. Captured synchronous logging callbacks retain the accepted application-callback exception behavior.
 
-**Owner/gate:** V10/A10, D10-4; threshold/issue truth-table tests, retained Info and issue snapshots, operational-failure separation, callback behavior and host presentation parity.
+**Accepted refinement, 2026-11-01 ([W5-D07](W5%20Startup%20Schema%20Validation.md#w5-d07-typed-issues-from-successful-but-limited-metadata-reads)):** W5 must produce structured issues for the accepted catalogue of detected representation limits, including SQLite generated/hidden-column detection, independently of logging. An empty collection remains valid when no scoped issues exist; the earlier no-typed-issues allowance is not permission to leave the accepted catalogue as log-only omissions. Retain typed owner/object/aspect identity internally, keep database-wide/unknown-scope and selected-object issues, and omit only proven unrelated out-of-scope issues. Withhold only comparison claims invalidated by a known omission, while retaining every provable difference; this is evidence-aware comparison, not presentation filtering. Preserve original messages under D05, complete-result snapshots and operational failure. `TreatValidationIssuesAsFailures = true` remains the default and is independent of difference severity; disabling it retains issues. Exact internal transport/categories remain implementation details, with no general SQL feature-support expansion or public metadata extension protocol.
+
+**Owner/gate:** V10/A10, D10-4; threshold/issue truth-table tests, retained Info and issue snapshots, accepted limitation catalogue and SQLite detection, typed scope/aspect comparison tests, operational-failure separation, callback behavior and host presentation parity.
 
 ### AAPI-108: Validation Include Is Comparison Scope And Empty Schemas Are Valid Input
 
-**Accepted:** 2026-09-16. `Include` selects exact finalized-model database table/view names (`Table.DbName`), not C# names, patterns or SQL. Null/empty selects the full comparison. Before I/O, reject blank/unknown model names, deduplicate with the provider-aware comparison name comparer and capture the list.
+**Accepted:** 2026-09-16, with the 2026-10-31 W5-D06 amendment below. `Include` selects finalized-model database table/view names (`Table.DbName`), not C# names, patterns or SQL. Null/empty selects the full comparison.
+
+**Accepted amendment, 2026-10-31 ([W5-D06](W5%20Startup%20Schema%20Validation.md#w5-d06-server-name-comparison-and-before-io-include-validation)):** before validation metadata I/O, reject blank/unknown names, capture the list and deduplicate selections. MySQL/MariaDB entries must match exact canonical database spelling in the compiled model, using ordinal selection/deduplication; SQLite retains its known provider comparer. Resolve live server identity rules afterward by reading `@@lower_case_table_names` on the same owned metadata session, within timeout/cancellation/cleanup boundaries. Use those rules consistently for live scoping/comparison and embedded identifiers, and reject ambiguous identities. Failure to read/interpret the setting is operational failure, not permission to guess. This supersedes the original requirement to use the live server-aware comparer for pre-I/O Include validation/deduplication; it adds no public casing setting and leaves CLI/import semantics unchanged. Existing provider construction effects remain outside the before-metadata-I/O guarantee.
+
+Runtime selection uses the provider's finalized compiled metadata and explicit options; no `datalinq.json`, companion configuration or model source files are required. For a model table named `Orders`, selecting `Orders` may match a live `orders` table on a case-insensitive server; selecting `orders` before the read is invalid unless that exact name exists in the model.
 
 Apply identical scope to model and live objects; counts reflect objects actually compared. Do not mutate finalized metadata. Compare foreign keys owned by selected tables with their referenced identities without automatically including all referenced tables. Scope does not promise fewer metadata commands or suppression of read errors elsewhere.
 
@@ -1760,7 +1774,7 @@ Do not forward runtime `Include` directly to current import readers, which rejec
 
 Reuse provider metadata readers through an explicit runtime-validation path while preserving existing import/CLI behavior. Never fabricate empty metadata from failed Options or create a missing SQLite file/database. Internal plumbing belongs to W1/D10-4; this adds no general public extension protocol.
 
-**Owner/gate:** V10/A10, D10-4; selected/full scope, name validation/capture, scoped counts/foreign keys, empty-versus-missing/unreadable databases, no creation and import compatibility on real providers.
+**Owner/gate:** V10/A10, D10-4; selected/full scope, exact compiled-model server Include selection before metadata I/O, live case-sensitive/insensitive identifier matching and collisions, scoped counts/foreign keys, empty-versus-missing/unreadable databases, no creation, file-free published runtime validation and import compatibility on real providers.
 
 ### AAPI-109: Runtime Validation Command Timeout Units And Bounds
 
@@ -1792,6 +1806,25 @@ Explicitly disposition AAPI-11's keyed-view rename and AAPI-16's required-refere
 
 **Owner/gate:** R10/A10, D10-1; tooling policy/lock validation, package identity and provenance, complete target/package coverage, and old-binary/generated consumer checks against 0.9.2. The compatibility baseline is fixed at that release, not a moving latest-patch selector. Current-development performance/test identity remains separate, with both new benchmark baselines and candidates measured on .NET 10.
 
+
+### AAPI-112: Protected Generated Mutation Bridge
+
+**Accepted:** 2026-09-28, explicitly approved by the user during W3 implementation.
+
+Add one protected static support method on `DataLinq.Instances.Mutable<T>`:
+
+```csharp
+protected static Task<T> ExecuteGeneratedMutationAsync<TMutable>(
+    IDatabaseProvider provider, TMutable model, Action<TMutable> changes,
+    TransactionChangeType? changeType, CancellationToken cancellationToken)
+    where TMutable : Mutable<T>;
+```
+
+All parameters are required. `T` retains the enclosing `class, IImmutableInstance` constraint. Only Insert, Update and null (Save) are accepted; Delete and unknown enum values fail before transaction creation. Generated mutable types expose an internal forwarding method for their generated extension class, adding no public generated support member.
+
+This bridge supports M10's owned typed-edit helpers. Validate the input lifecycle and cancellation before invoking the synchronous edit delegate; capture the resulting mutation before suspension and retain its reservation through commit and both cleanup attempts. Null change type follows the mutable's resulting lifecycle. Explicit-transaction helpers use the public transaction methods and do not complete the caller's transaction. Immutable generated Save remains an Update alias. Source-derived helpers validate the source before extracting its provider; the bridge neither joins ambient work nor adds Memory mutation support.
+
+The existing public transaction mutation completes its reservation before the enclosing helper's commit, so wrapping it in a public callback cannot satisfy the owned mutation contract. This narrowly scoped protected addition is explicit API policy, not an inference from the inventory. Verify its signature, invalid inputs, typed generated bindings, cancellation/edit ordering and reservation lifetime; packed and old-consumer evidence remains part of W3 closeout.
 
 ### OAPI-1: Task Versus ValueTask
 
@@ -1893,7 +1926,7 @@ OAPI-1, OAPI-2's structural choices, OAPI-3's enumeration contracts, OAPI-4's fa
 - AAPI-100 through AAPI-102 evidence covers raw model reader signatures and legacy subclasses, provider-transaction virtual completion/disposal and managed ownership boundaries, exact diagnostic enum assignments and the DataLinq execution-options namespace. Source/consumer compatibility and provider behavior still require proof after policy acceptance.
 - AAPI-91 through AAPI-99 evidence covers diagnostic namespace/immutable getters, direct-only accessor and snapshot/identity semantics, independent public enum mappings and numeric assignments, exact recovery flags, ordered defensive secondary failures and exception compatibility/privacy, preserved provider/base constructors and interface settings defaults, bounded pre-setup configuration capture, DLG004 binding/location/isolation/release tracking, and preserved MariaDB constructor probe timing/fallback. Consolidation remains distinct from packed-consumer/runtime proof.
 - AAPI-82 through AAPI-90 evidence covers local construction versus SQLite provider setup, journal-mode completion without effective-mode guarantees, explicit provisioning signatures/custom defaults and partial-creation/error/lifetime behavior, registration/input capture, complete fluent read helper results, private mutable-builder snapshots, disabled mutation exclusions, public canonical cache lookup, and synchronous maintenance/callback boundaries. Verify all source and compatibility details before claiming the inventory complete.
-- AAPI-73 through AAPI-81 evidence covers explicit navigation results/DTO boundaries without strict sync-I/O enforcement, Memory's existing query subset and narrow async lookup, retained prepared/navigation source exclusions and separate graph doubles, immediate completion/cooperative cancellation, explicit missing capability, SQLite phase-specific blocking/locking/cleanup, MySQL/MariaDB cancellation/trust/settings distinctions, and the backend/consumer matrix. Constructor/setup and administrative I/O remain explicitly inventoried under OAPI-7.
+- AAPI-73 through AAPI-81 evidence covers explicit navigation results/DTO boundaries without strict sync-I/O enforcement, Memory's existing query subset and narrow async lookup, retained prepared/navigation source exclusions and existing collection-double compatibility, immediate completion/cooperative cancellation, explicit missing capability, SQLite phase-specific blocking/locking/cleanup, MySQL/MariaDB cancellation/trust/settings distinctions, and the backend/consumer matrix. Constructor/setup and administrative I/O remain explicitly inventoried under OAPI-7.
 - A complete signature inventory identifies receiver, result type, token position/default, backend support, ownership, and failure behavior.
 - Consumer-shaped compilation tests cover token-free and token-supplied calls, generated single-reference methods, collection relation terminals, sync/async mixing, and both disposal forms.
 - Signature/consumer checks enforce AAPI-8, including task-returning callbacks, direct single consumption of value tasks, and one-time `.AsTask()` conversion for reusable operations.

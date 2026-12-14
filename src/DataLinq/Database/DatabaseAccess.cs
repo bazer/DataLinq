@@ -1,14 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
-using System.Diagnostics;
 using DataLinq.Diagnostics;
+using DataLinq.Execution;
 using DataLinq.Interfaces;
 using DataLinq.Mutation;
 
 namespace DataLinq;
 
-public abstract class DatabaseAccess : IDatabaseAccess
+public abstract partial class DatabaseAccess : IDatabaseAccess
 {
     protected DatabaseAccess()
         : this(null)
@@ -21,6 +21,8 @@ public abstract class DatabaseAccess : IDatabaseAccess
     }
 
     private protected DataLinqTelemetryContext TelemetryContext { get; }
+    internal string? DiagnosticProviderInstanceId =>
+        string.IsNullOrEmpty(TelemetryContext.ProviderInstanceId) ? null : TelemetryContext.ProviderInstanceId;
 
     public abstract IDataLinqDataReader ExecuteReader(IDbCommand command);
     public abstract IDataLinqDataReader ExecuteReader(string query);
@@ -37,9 +39,10 @@ public abstract class DatabaseAccess : IDatabaseAccess
     /// </summary>
     protected IDataLinqDataReader ExecuteOwnedReader(IDbCommand command)
     {
+        var lifetime = new OwnedCommandLifetime(command);
         try
         {
-            return OwnedCommandDataReader.Create(ExecuteReader(command), command);
+            return OwnedCommandDataReader.Create(ExecuteReader(command), command, lifetime);
         }
         catch (Exception executionFailure)
         {
@@ -49,8 +52,17 @@ public abstract class DatabaseAccess : IDatabaseAccess
             }
             catch (Exception disposalFailure)
             {
-                throw new AggregateException("Reader creation and owned command disposal both failed.", executionFailure, disposalFailure);
+                var aggregate = new AggregateException("Reader creation and owned command disposal both failed.", executionFailure, disposalFailure);
+                var failures = new ExecutionFailures();
+                failures.AddReported(executionFailure, ExecutionFailureStage.CommandExecution);
+                failures.AddCleanup(disposalFailure);
+                ExecutionFailureContexts.Attach(aggregate, failures.Snapshot(new(),
+                    managedTransaction is null ? ExecutionCompletion.NotApplicable : ExecutionCompletion.NotAttempted,
+                    managedTransaction is null ? ExecutionRecoveryActions.None : ExecutionRecoveryActions.Dispose,
+                    managedTransaction?.TransactionID));
+                throw aggregate;
             }
+            finally { lifetime.Dispose(); }
             throw;
         }
     }
@@ -61,32 +73,7 @@ public abstract class DatabaseAccess : IDatabaseAccess
         bool transactional,
         TransactionType? transactionType,
         Func<TResult> execute)
-    {
-        var operation = DataLinqTelemetry.GetCommandOperation(command);
-        using var activity = DataLinqTelemetry.StartCommandActivity(
-            TelemetryContext,
-            commandKind,
-            operation,
-            transactional,
-            transactionType);
-        var startedAt = Stopwatch.GetTimestamp();
-
-        try
-        {
-            var result = execute();
-            var duration = Stopwatch.GetElapsedTime(startedAt);
-            DataLinqTelemetry.RecordCommand(TelemetryContext, commandKind, operation, transactional, transactionType, succeeded: true, duration);
-            activity?.SetStatus(ActivityStatusCode.Ok);
-            return result;
-        }
-        catch (Exception ex)
-        {
-            var duration = Stopwatch.GetElapsedTime(startedAt);
-            DataLinqTelemetry.RecordCommand(TelemetryContext, commandKind, operation, transactional, transactionType, succeeded: false, duration);
-            DataLinqTelemetry.RecordException(activity, ex);
-            throw;
-        }
-    }
+        => ExecuteCommandTelemetry(command, commandKind, transactional, transactionType, execute);
 
     public IEnumerable<IDataLinqDataReader> ReadReader(IDbCommand command)
     {

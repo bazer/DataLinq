@@ -5,6 +5,7 @@ using System.Diagnostics.Metrics;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using DataLinq.Cache;
+using DataLinq.Execution;
 using DataLinq.Interfaces;
 using DataLinq.Mutation;
 
@@ -38,6 +39,8 @@ internal static class DataLinqTelemetry
 
     private static readonly Meter Meter = new(InstrumentationName, InstrumentationVersion);
     private static readonly ActivitySource ActivitySource = new(InstrumentationName, InstrumentationVersion);
+
+    internal static bool HasActivityListeners => ActivitySource.HasListeners();
 
     private static readonly Counter<long> CommandCounter = Meter.CreateCounter<long>(
         "datalinq.db.commands",
@@ -238,14 +241,14 @@ internal static class DataLinqTelemetry
             _ => "unknown"
         };
 
-    internal static Activity? StartCommandActivity(
+    internal static Activity? CreateCommandActivity(
         DataLinqTelemetryContext context,
         string commandKind,
         string operation,
         bool transactional,
         TransactionType? transactionType)
     {
-        var activity = ActivitySource.StartActivity("datalinq.db.command", ActivityKind.Client);
+        var activity = ActivitySource.CreateActivity("datalinq.db.command", ActivityKind.Client);
         if (activity is null)
             return null;
 
@@ -294,6 +297,42 @@ internal static class DataLinqTelemetry
         QueryDuration.Record(duration.TotalMilliseconds, tags);
     }
 
+    internal static Activity? CreateQueryActivity(DataLinqTelemetryContext context, string tableName,
+        string queryKind, bool transactional)
+    {
+        var activity = ActivitySource.CreateActivity("datalinq.query", ActivityKind.Internal);
+        if (activity is null) return null;
+        ApplyCommonTags(activity, context);
+        activity.SetTag("datalinq.table", tableName);
+        activity.SetTag("datalinq.query.kind", queryKind);
+        activity.SetTag("datalinq.transactional", transactional);
+        return activity;
+    }
+
+    internal static void RecordQueryExecution(DataLinqTelemetryContext context, string tableName,
+        string queryKind, bool transactional, bool succeeded, TimeSpan duration, ref ExecutionFailures? failures,
+        ExecutionOperationKind operation = ExecutionOperationKind.Query)
+    {
+        if (!QueryCounter.Enabled && !QueryDuration.Enabled) return;
+        var reportingScope = ExecutionFailureScope.Current;
+        var tags = CreateTableTags(context, tableName);
+        tags.Add("datalinq.query.kind", queryKind);
+        tags.Add("datalinq.transactional", transactional);
+        tags.Add("datalinq.outcome", succeeded ? "success" : "failure");
+        if (QueryCounter.Enabled)
+        {
+            using var reporting = ExecutionFailureScope.Begin();
+            try { QueryCounter.Add(1, tags); }
+            catch (Exception failure) { ExecutionActivity.AddFailure(failures ??= new(reportingScope), failure, operation); }
+        }
+        if (QueryDuration.Enabled)
+        {
+            using var reporting = ExecutionFailureScope.Begin();
+            try { QueryDuration.Record(duration.TotalMilliseconds, tags); }
+            catch (Exception failure) { ExecutionActivity.AddFailure(failures ??= new(reportingScope), failure, operation); }
+        }
+    }
+
     internal static void RecordCommand(
         DataLinqTelemetryContext context,
         string commandKind,
@@ -301,8 +340,12 @@ internal static class DataLinqTelemetry
         bool transactional,
         TransactionType? transactionType,
         bool succeeded,
-        TimeSpan duration)
+        TimeSpan duration,
+        ref ExecutionFailures? failures)
     {
+        DataLinqMetrics.RecordCommandExecution(context, commandKind, succeeded, duration);
+        if (!CommandCounter.Enabled && !CommandDuration.Enabled) return;
+        var reportingScope = ExecutionFailureScope.Current;
         var tags = CreateCommonTags(context);
         tags.Add("db.operation.name", operation);
         tags.Add("datalinq.command.kind", commandKind);
@@ -312,9 +355,18 @@ internal static class DataLinqTelemetry
         if (transactionType.HasValue)
             tags.Add("datalinq.transaction.type", GetTransactionTypeName(transactionType.Value));
 
-        CommandCounter.Add(1, tags);
-        CommandDuration.Record(duration.TotalMilliseconds, tags);
-        DataLinqMetrics.RecordCommandExecution(context, commandKind, succeeded, duration);
+        if (CommandCounter.Enabled)
+        {
+            using var reporting = ExecutionFailureScope.Begin();
+            try { CommandCounter.Add(1, tags); }
+            catch (Exception failure) { ExecutionActivity.AddFailure(failures ??= new(reportingScope), failure, ExecutionOperationKind.Unknown); }
+        }
+        if (CommandDuration.Enabled)
+        {
+            using var reporting = ExecutionFailureScope.Begin();
+            try { CommandDuration.Record(duration.TotalMilliseconds, tags); }
+            catch (Exception failure) { ExecutionActivity.AddFailure(failures ??= new(reportingScope), failure, ExecutionOperationKind.Unknown); }
+        }
     }
 
     internal static Activity? StartTransactionActivity(DataLinqTelemetryContext context, TransactionType transactionType)
@@ -349,6 +401,51 @@ internal static class DataLinqTelemetry
         TransactionCompleteCounter.Add(1, tags);
         TransactionDuration.Record(duration.TotalMilliseconds, tags);
         DataLinqMetrics.RecordTransactionCompleted(context, outcome, succeeded, duration);
+    }
+
+    internal static Activity? CreateTransactionActivity(DataLinqTelemetryContext context, TransactionType transactionType)
+    {
+        var activity = ActivitySource.CreateActivity("datalinq.db.transaction", ActivityKind.Client);
+        if (activity is null) return null;
+        ApplyCommonTags(activity, context);
+        activity.SetTag("datalinq.transaction.type", GetTransactionTypeName(transactionType));
+        return activity;
+    }
+
+    internal static void RecordTransactionStarted(DataLinqTelemetryContext context, ExecutionOperationKind operation,
+        ref ExecutionFailures? failures)
+    {
+        DataLinqMetrics.RecordTransactionStarted(context);
+        if (!TransactionStartCounter.Enabled) return;
+        var reportingScope = ExecutionFailureScope.Current;
+        using var reporting = ExecutionFailureScope.Begin();
+        try { TransactionStartCounter.Add(1, CreateCommonTags(context)); }
+        catch (Exception failure) { ExecutionActivity.AddFailure(failures ??= new(reportingScope), failure, operation); }
+    }
+
+    internal static void RecordTransactionCompleted(DataLinqTelemetryContext context, TransactionType transactionType,
+        DatabaseTransactionStatus outcome, bool confirmed, TimeSpan duration, ExecutionOperationKind operation,
+        ref ExecutionFailures? failures)
+    {
+        // Confirmed native completion is independent of later notification failure.
+        DataLinqMetrics.RecordTransactionCompleted(context, outcome, confirmed, duration);
+        if (!TransactionCompleteCounter.Enabled && !TransactionDuration.Enabled) return;
+        var reportingScope = ExecutionFailureScope.Current;
+        var tags = CreateCommonTags(context);
+        tags.Add("datalinq.transaction.type", GetTransactionTypeName(transactionType));
+        tags.Add("datalinq.outcome", confirmed ? GetTransactionOutcome(outcome) : "failure");
+        if (TransactionCompleteCounter.Enabled)
+        {
+            using var reporting = ExecutionFailureScope.Begin();
+            try { TransactionCompleteCounter.Add(1, tags); }
+            catch (Exception failure) { ExecutionActivity.AddFailure(failures ??= new(reportingScope), failure, operation); }
+        }
+        if (TransactionDuration.Enabled)
+        {
+            using var reporting = ExecutionFailureScope.Begin();
+            try { TransactionDuration.Record(duration.TotalMilliseconds, tags); }
+            catch (Exception failure) { ExecutionActivity.AddFailure(failures ??= new(reportingScope), failure, operation); }
+        }
     }
 
     internal static Activity? StartMutationActivity(
@@ -389,6 +486,51 @@ internal static class DataLinqTelemetry
 
         MutationDuration.Record(duration.TotalMilliseconds, tags);
         DataLinqMetrics.RecordMutationExecution(context, tableName, mutationType, succeeded, affectedRows, duration);
+    }
+
+    internal static Activity? CreateMutationActivity(DataLinqTelemetryContext context, string tableName,
+        TransactionChangeType mutationType, TransactionType transactionType)
+    {
+        var activity = ActivitySource.CreateActivity("datalinq.db.mutation", ActivityKind.Client);
+        if (activity is null) return null;
+        ApplyCommonTags(activity, context);
+        activity.SetTag("datalinq.table", tableName);
+        activity.SetTag("datalinq.mutation.type", GetMutationTypeName(mutationType));
+        activity.SetTag("datalinq.transaction.type", GetTransactionTypeName(transactionType));
+        return activity;
+    }
+
+    internal static void RecordMutationExecution(DataLinqTelemetryContext context, string tableName,
+        TransactionChangeType mutationType, TransactionType transactionType, bool succeeded, int affectedRows,
+        TimeSpan duration, ExecutionOperationKind operation, ref ExecutionFailures? failures)
+    {
+        // Aggregate counts describe the settled mutation before reporting starts;
+        // a throwing observer cannot suppress this non-callback bookkeeping.
+        DataLinqMetrics.RecordMutationExecution(context, tableName, mutationType, succeeded, affectedRows, duration);
+        if (!MutationCounter.Enabled && !MutationAffectedRowsCounter.Enabled && !MutationDuration.Enabled) return;
+        var reportingScope = ExecutionFailureScope.Current;
+        var tags = CreateTableTags(context, tableName);
+        tags.Add("datalinq.mutation.type", GetMutationTypeName(mutationType));
+        tags.Add("datalinq.transaction.type", GetTransactionTypeName(transactionType));
+        tags.Add("datalinq.outcome", succeeded ? "success" : "failure");
+        if (MutationCounter.Enabled)
+        {
+            using var reporting = ExecutionFailureScope.Begin();
+            try { MutationCounter.Add(1, tags); }
+            catch (Exception failure) { ExecutionActivity.AddFailure(failures ??= new(reportingScope), failure, operation); }
+        }
+        if (affectedRows > 0 && MutationAffectedRowsCounter.Enabled)
+        {
+            using var reporting = ExecutionFailureScope.Begin();
+            try { MutationAffectedRowsCounter.Add(affectedRows, tags); }
+            catch (Exception failure) { ExecutionActivity.AddFailure(failures ??= new(reportingScope), failure, operation); }
+        }
+        if (MutationDuration.Enabled)
+        {
+            using var reporting = ExecutionFailureScope.Begin();
+            try { MutationDuration.Record(duration.TotalMilliseconds, tags); }
+            catch (Exception failure) { ExecutionActivity.AddFailure(failures ??= new(reportingScope), failure, operation); }
+        }
     }
 
     internal static void RecordException(Activity? activity, Exception exception)

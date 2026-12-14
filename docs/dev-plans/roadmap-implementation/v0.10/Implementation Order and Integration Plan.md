@@ -7,7 +7,7 @@
 
 **Target release:** 0.10.
 
-**Last reviewed:** 2026-09-16.
+**Last reviewed:** 2026-11-14 (W6 package migration, transactional seeding and DI replacement).
 
 **Authority:** The [0.10 implementation roadmap](README.md) owns release scope. This document owns dependency order, shared-contract decisions, merge gates, and stop rules.
 
@@ -24,7 +24,7 @@ It does not authorize implementation outside the 0.10 roadmap.
 | A10 native async and cancellation | [Async and Lazy Loading](../../query-and-runtime/Async%20and%20Lazy%20Loading.md) | async provider/access contracts, cancellation, sync/async parity | A10 gate |
 | H10 DI, hosting, and unit of work | [Dependency Injection and Hosting Integration](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md) | service lifetimes, read root, unit-of-work factory, disposal | H10 gate |
 | V10 startup validation | [Schema Validation Hooks](../../providers-and-features/Schema%20Validation%20Hooks.md) | host policy, structured result, cancellation/timeout behavior | V10 gate |
-| T10 testing support | [Model Testing and Mocking Support](../../testing/Model%20Testing%20and%20Mocking%20Support.md) | builders, relation graphs, Memory fixtures, fake unit of work | T10 gate |
+| T10 testing support | [Model Testing and Mocking Support](../../testing/Model%20Testing%20and%20Mocking%20Support.md) | public SQLite fixture, transactional seeding, host registration replacement | T10 gate |
 | G10 source aliases | [Issue #93](https://github.com/bazer/DataLinq/issues/93) | semantic type identity and incremental dependencies | G10 gate |
 | R10 release evidence | [Release Evidence and Closeout Plan](Release%20Evidence%20and%20Closeout%20Implementation%20Plan.md) | manifests, candidate identity, evidence validity, go/no-go | final gate |
 
@@ -60,7 +60,7 @@ Complete the audit and decide/test:
 - enforce AAPI-62/AAPI-63: typed immutable failure snapshots through exception access and Transaction.FailureContext, plus validated provider-scoped DataLinqExecutionOptions.RecoveryRollbackTimeout with preserved constructors and no global/live/per-operation timeout proliferation
 - enforce AAPI-64 through AAPI-67: distinct async probe/metadata semantics, cancellation outside metadata Option failures, complete runtime validation and captured configuration, effective database identity and owned resources, fresh metadata without hidden mutation or atomic-DDL promises
 - enforce AAPI-68 through AAPI-72: existing mutation/finite collection-insert families, generated typed bridges and independently owned source-less helpers, narrow nullable Save behavior, genuine async reads for unchanged updates, and untyped provider callbacks without overload/batch expansion
-- enforce AAPI-73 through AAPI-78: explicit returned navigation/DTO results without strict sync-I/O enforcement, existing Memory query subset and narrow async lookup, retained navigation/prepared-source exclusions, separate graph doubles, immediate cooperative completion, and explicit missing capability without fallback or public flags
+- enforce AAPI-73 through AAPI-78: explicit returned navigation/DTO results without strict sync-I/O enforcement, existing Memory query subset and narrow async lookup, retained navigation/prepared-source exclusions, existing collection-double compatibility, immediate cooperative completion, and explicit missing capability without fallback or public flags
 - enforce AAPI-79 through AAPI-81: operation-level SQLite limits, MySQL/MariaDB operation/connection trust and timeout separation, backend/consumer evidence, and an explicit remaining constructor/setup/administrative I/O audit
 - enforce AAPI-82 through AAPI-85: synchronous construction/preparation and preserved SQLite setup timing, explicit journal-mode/provisioning counterparts, unsupported custom defaults, captured registration/inputs and partial-creation/error/resource behavior without migrations or destructive recovery
 - enforce AAPI-86 through AAPI-90: complete fluent read helper results, private per-invocation mutable-builder state, disabled fluent mutation exclusions, public canonical-key TableCache lookup, and synchronous local maintenance/callbacks
@@ -96,6 +96,8 @@ Provider differences may be explicit, but they cannot become silent semantic dri
 
 ### D10-3: Host Lifetime And Unit-Of-Work Ownership
 
+**Design progress, 2026-10-01:** [H10-1 through H10-3](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#h10-3-explicit-composable-units-of-work) settle existing-package placement, shared singleton read infrastructure, and explicit composable operation ownership. Participant rollback requests, native results, and generated service entry points reuse managed transaction completion. Exact registration/host-disposal mechanics and the bounded signature review remain open; this is not implementation evidence.
+
 Define:
 
 - the reusable provider/database state lifetime
@@ -118,22 +120,25 @@ Define one structured validation result and explicit policies for:
 
 The host adapter consumes this result; it does not invent a second schema comparison model. AAPI-64 through AAPI-67 settle async validation/probe contracts, configuration capture, operational failure versus schema differences, effective database identity, and fresh complete metadata without hidden creation/repair. Propagate startup cancellation, keep command timeout separate from a whole-operation token, and preserve provider/SQLite resource ownership.
 
-AAPI-106 through AAPI-109 fix runtime types in core and hosting separately, immutable result snapshots retaining Info, independent threshold/issue policy, comparison-scoped Include and empty-schema behavior, and null/default, zero/unlimited, rounded positive command timeouts capped at 2,147,483 seconds. The adapter must not discard structured differences to filter logs, fabricate empty schemas from reader failures or silently ignore timeout settings.
+**W5-D01 accepted, 2026-10-31:** warning-only permits startup after completed comparison findings that fail policy, preserving the result's flags/severities/issues. Configuration, activation, unsupported capability, connection, incomplete-read and timeout failures still block startup in either enabled mode. Cancellation propagates after owned work settles. No best-effort operational-failure continuation is included. See the [decision and outcome matrix](W5%20Startup%20Schema%20Validation.md#w5-d01-what-warning-only-permits).
+
+**W5-D02 accepted, 2026-10-31:** attached and central selection reuse canonical W4 model/key registrations. Defaults precede host defaults and target overrides; global Disabled wins. Deduplicate aliases/unconfigured repetitions, require one explicit configuration owner per target, and reject missing targets or enabled setup without selections. Supplied databases use W4 instance/factory ownership; arbitrary provider-factory targets are deferred. Retain normal provider activation effects and freeze validation settings before execution. See the [target/configuration decision](W5%20Startup%20Schema%20Validation.md#w5-d02-target-api-settings-precedence-and-duplicates).
+
+**W5-D03 accepted, 2026-10-31:** use one internal `IHostedLifecycleService.StartingAsync` adapter to gate normal hosted workers and web-server startup, including concurrent startup. Finish application-owned migrations before `host.StartAsync` or at deployment time; custom sequencing uses the direct validator with the automatic hook disabled. Preserve constructor/independent callback side-effect limits and cooperative cancellation with owned-resource settlement. See the [startup phase and migration decision](W5%20Startup%20Schema%20Validation.md#w5-d03-startup-phase-and-external-migrations).
+
+**W5-D04 accepted, 2026-10-31:** collect target outcomes sequentially in canonical first-selection order, continuing to independent targets after completed comparisons and isolated operational failures once owned work settles. Apply D01 and reject startup with one public host exception carrying read-only ordered outcomes, including successes and separate operational failures. Configuration, callback/logger and orchestration errors stop scheduling while preserving completed outcomes; cancellation propagates as cancellation after settlement. Do not fabricate unread-target results or add retries, parallel execution or a persistent report cache. See the [multi-target execution and failure contract](W5%20Startup%20Schema%20Validation.md#w5-d04-multi-target-execution-and-the-host-failure-contract).
+
+**W5-D05 accepted, 2026-10-31:** preserve actual error/comparison messages without sanitization, with concise logs and full in-process results, original exceptions/stacks, failure trees and secondary cleanup context. Preserve ordinary host exception chaining, cancellation and callback-origin classification; avoid recursive failed-logger reporting. Reserve the result exception for completed policy failure. No restricted diagnostic accessor or MariaDB message-sanitization change is required. Application logging controls filtering and framework verbosity. See the [diagnostic and exception contract](W5%20Startup%20Schema%20Validation.md#w5-d05-operational-exceptions-and-actionable-diagnostics).
+
+**W5-D06 accepted, 2026-10-31:** read the live server's `lower_case_table_names` once per owned metadata read and apply identifier-specific matching consistently, rejecting ambiguities and unreadable settings. AAPI-108 is amended to require exact compiled-model MySQL/MariaDB Include spelling before validation metadata I/O, with SQLite retaining its known comparer. Runtime validation remains independent of `datalinq.json` and model source files; no new casing option or CLI/import behavior change is introduced. See the [identifier/Include decision](W5%20Startup%20Schema%20Validation.md#w5-d06-server-name-comparison-and-before-io-include-validation).
+
+**W5-D07 accepted, 2026-11-01:** emit structured issues for the accepted detected-omission catalogue, independently of logging, including SQLite generated/hidden-column detection. Use typed owner/object/aspect identities for scope and narrow withholding of unprovable comparison claims; retain all provable differences and operational failures. Keep the default independent issue-failure policy and original messages, preserving CLI/import behavior. See the [limitation issue decision](W5%20Startup%20Schema%20Validation.md#w5-d07-typed-issues-from-successful-but-limited-metadata-reads). All seven decisions are accepted; their implementation evidence is recorded in the W5 handoff below.
+
+AAPI-106 through AAPI-109, with the [H10-1 package-placement amendment](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#h10-1-integration-in-existing-packages), fix runtime types and hosting integration in core with separate namespaces/responsibilities, immutable result snapshots retaining Info, independent threshold/issue policy, comparison-scoped Include and empty-schema behavior, and null/default, zero/unlimited, rounded positive command timeouts capped at 2,147,483 seconds. The adapter must not discard structured differences to filter logs, fabricate empty schemas from reader failures or silently ignore timeout settings.
 
 ### D10-5: Testing Fidelity Boundary
 
-Freeze the ladder of test guarantees:
-
-1. plain/business model shape
-2. real metadata-aware immutable instance
-3. real relation graph over testing infrastructure
-4. real `DataLinq.Memory` capability execution
-5. fake unit of work for application behavior
-6. SQLite/server-backed provider behavior
-
-Every helper name and document must reveal which layer it belongs to.
-
-AAPI-74 through AAPI-78 preserve these boundaries for async execution: Memory queries/FindAsync use the admitted read-only subset; standalone relation graphs do not add Memory navigation; public prepared execution retains SQL-capable sources. AAPI-81 requires Memory-only package evidence without accidental SQL dependencies and controllable/provider-backed evidence for interruption, ownership, and connection trust.
+**W6 scope accepted on 2026-11-14.** Application tests seed a real SQLite fixture through the session and verify committed state. Stand-alone business tests can supply application-owned collaborators or use the existing core collection double. SQL dialect, native cancellation, locking and uncertain commit outcomes require evidence from their provider suites. AAPI-74 through AAPI-81 govern existing Memory regression evidence.
 
 ### D10-6: Performance Evidence Policy
 
@@ -143,13 +148,13 @@ Freeze a 0.9 baseline with the current benchmark harness before shared runtime c
 
 ```mermaid
 flowchart TD
-    W0["W0 baseline and I/O inventory"] --> W1["W1 async/cancellation contracts"]
+    W0["W0 baseline and I/O inventory"] -->|limited W1 exception| W1["W1 async/cancellation contracts"]
     W1 --> W2["W2 provider-native async"]
     W2 --> W3["W3 public async surface"]
     W3 --> W4["W4 DI and unit of work"]
     W4 --> W5["W5 startup validation"]
-    W4 --> W6B["W6B fake UoW and DI testing"]
-    W1 --> W6A["W6A builders and Memory fixtures"]
+    W4 --> W6B["W6B application workflows and host replacement"]
+    W4 --> W6A["W6A SQLite fixture and session seeding"]
     W6A --> W6B
     W0 --> W7["W7 source alias correctness"]
     W3 --> W8["W8 provisional integration evidence"]
@@ -161,9 +166,11 @@ flowchart TD
 
 ## Implementation Waves
 
+**Accepted sequencing exception, 2026-09-17:** the [W0-F1 investigation](SQLite%20Pool%20Ownership%20Investigation.md#accepted-limited-w1-exception) authorizes internal W1 contracts and controllable-provider tests while the submitted SQLite correction awaits upstream integration. W0 is not fully closed. Native SQLite acceptance, final provider feasibility/public API freeze and release approval remain blocked on verified official-package adoption and affected evidence. This changes only the W0-to-W1 scheduling edge; other wave dependencies remain in force.
+
 ### W0: Baseline And I/O Inventory
 
-The [W0 baseline and evidence plan](W0%20Baseline%20and%20Evidence%20Plan.md) records accepted W0-P1 through W0-P6, including .NET 10 for all new benchmark baseline/candidate runs. The initial evidence tooling and benchmark-target migration are implemented and tested; clean baseline capture and the I/O map remain pending. AAPI-111, as explicitly amended by the user on 2026-09-16, fixes the published 0.9.2 compatibility baseline, distinct from current-development performance/test identity. The earlier PluginHook compatibility question is resolved by that amendment and no longer blocks W0.
+The [W0 baseline and evidence plan](W0%20Baseline%20and%20Evidence%20Plan.md) records accepted W0-P1 through W0-P6, including .NET 10 for all new benchmark baseline/candidate runs. The evidence tooling, benchmark-target migration, [sealed baseline capture](W0%20Baseline%20Evidence.md) and [I/O map](W0%20IO%20Execution%20Map.md) are recorded. W0-F1 remains open pending adoption of the tested upstream SQLite correction and affected evidence; only the scoped W1 exception above permits progress before its closeout. AAPI-111, as explicitly amended by the user on 2026-09-16, fixes the published 0.9.2 compatibility baseline, distinct from current-development performance/test identity. The earlier PluginHook compatibility question is resolved by that amendment and no longer blocks W0.
 
 Required work:
 
@@ -182,6 +189,38 @@ Exit gate:
 
 ### W1: Internal Async And Cancellation Contracts
 
+**Integration status (2026-09-23):** [W1 Closeout](W1%20Closeout.md) reconciles the complete internal requirement/I/O inventory, verifies 5,226 local cases in both Debug and Release and all 90 canonical benchmark rows, and records the retained performance trade-offs. [PR #227](https://github.com/bazer/DataLinq/pull/227) is the required exact-head CI and guarded integration receipt. After that verified merge, no internal W1 deliverable remains; native W2, public/packed W3 and the limited W0-F1 exception stay separate. The following paragraphs preserve earlier slice history, not new outstanding W1 work.
+
+The current [functional and I/O audit](W1%20Functional%20and%20IO%20Audit.md) maps all 21 completion requirements to runtime/test evidence and merged history, with explicit reviewed, pending and open states. Its [first review batch](W1%20Functional%20and%20IO%20Audit.md#lifetime-and-relation-review) records F01/F04–F08, its [mutation review](W1%20Functional%20and%20IO%20Audit.md#mutation-review) records F09, and its [raw-execution review](W1%20Functional%20and%20IO%20Audit.md#raw-execution-review) records F10. Its [query and key-capture review](W1%20Functional%20and%20IO%20Audit.md#query-and-key-capture-review) records F11, corrects prepared projected-array snapshots for sync/async calls and proves warm transaction-local lookup behavior, with 5,139 broad local passes. Its [relation review](W1%20Functional%20and%20IO%20Audit.md#relation-coordination-and-publication-review) records F12 coordination and publication, adds four waiting-caller controls without runtime changes and passes 5,143 broad local cases. Its [metadata and existence-probe review](W1%20Functional%20and%20IO%20Audit.md#metadata-and-existence-probe-review) records F13/F14, corrects stale local-failure reports and overbroad availability mapping, adds 26 controls and passes 5,169 broad local cases. Its [administrative lifetime review](W1%20Functional%20and%20IO%20Audit.md#journal-provisioning-and-root-lifetime-review) records F15–F17, fixes stale setup-report attribution in journal mode/provisioning, adds 12 controls and passes 5,181 broad local cases. Its [cross-family diagnostic review](W1%20Functional%20and%20IO%20Audit.md#cross-family-diagnostic-review) records F20, corrects stale mutation/completion reports, adds 18 controls and passes 5,199 broad local cases. Next are performance and final integration (F19/F21), including all six strict W0 lanes; W1 is not complete.
+
+The [telemetry allocation reduction](W1%20Telemetry%20Allocation%20Reduction.md) adds two late-listener controls and passes 5,201 broad local cases. Its clean before/candidate nine-row benchmarks reduce warm-key allocation overhead from +15.1% to +2.9%, with unchanged workload telemetry, but five allocation warnings remain. The subsequent [coordination measurements](W1%20Coordination%20Measurements.md) capture thirteen internal workloads on a clean commit and pass all 3,858 unit cases, including five new evidence-gate controls. These are bounded diagnostics, not F19/F21 closure; remaining cost review and all six final strict lanes stay open.
+
+The subsequent [allocation-stage review](W1%20Allocation%20Stage%20Review.md) verifies 48 strict rows and unchanged telemetry, with two cold typed-ID allocation warnings and two latency warnings still unresolved. The [owned-cleanup occurrence correction](W1%20Owned%20Cleanup%20Occurrences.md) reproduces and fixes stale reader-to-command cleanup attribution in three modes, preserves fresh reports, and passes eight focused plus 5,214 broad cases. It extends the bounded F20 review; final committed performance and integration evidence remain F19/F21.
+
+The [activity-scope allocation reduction](W1%20Activity%20Scope%20Allocation%20Reduction.md) removes unobserved mutation/transaction activity scopes while retaining late metrics and observer-failure handling. Six new controls pass within 5,220 broad cases. The strict nine-row candidate saves 768–891 B per CRUD workflow and about 195 B per update versus its immediate control, with unchanged telemetry and no latency warnings in that capture. Five allocation warnings, remaining stage findings, all six final strict lanes and F19/F21 closeout remain open.
+
+The [six-lane performance checkpoint](W1%20Six-Lane%20Performance%20Checkpoint.md) captures all 90 canonical rows on clean integration `726810c6`, verifies 126 raw receipts and preserves unchanged telemetry. It records 13 allocation warnings and 19 latency warnings, so performance is not accepted. The [paired allocation diagnostics](W1%20Paired%20Allocation%20Diagnostics.md) compare nine workloads against the exact W0 runtime with matching checksums/telemetry and identify substantial diagnostic-scope/context costs. F19 now requires residual attribution and timing disposition; F21 still requires final I/O, broad-evidence and integration closeout.
+
+The [paired timing follow-up](W1%20Paired%20Timing%20Follow-up.md) adds 23 W0/current comparisons with 106 verified raw receipts and unchanged telemetry. The nine-row allocation pair is strict canonical evidence; four other pairs are supplemental diagnostics. Thirteen allocation warnings, three latency warnings and six noisy latency rows remain in that set, including a larger ordinary scalar Any warning. All original findings and the rejected CRUD-filter attempt are retained. F19 still requires residual attribution, timing controls and disposition; F21 remains open.
+
+The [timing controls](W1%20Timing%20Controls.md) add four longer-warmup scalar histories and 132 descriptive probe rows in ABBA order, with 28 scalar raw receipts and twelve complete probe reports independently verified. The earlier +54.02% ordinary scalar Any warning does not recur, but allocation and several read/stage timing costs remain. All thirteen previously uncontrolled original latency cases now have supplemental coverage, not acceptance. Failed probe pilots and all positive/inconclusive results are retained. Next is a tested reduction of scopes on completed iterator calls, followed by measured cost disposition; F19/F21 remain open.
+
+The [materialization occurrence follow-through](W1%20Materialization%20Failure%20Occurrences.md) adds report checkpoints between row conversion, buffered completion, nested transforms and post-reader relation completion, and uses captured continuation completion/recovery through late observers. Its 30 new cases pass within 5,014 broad local passes. Checkpoint capture allocates no per-row object in the bounded control; full coordination/failure-reporting costs, classification/preflight/per-model/I/O mapping, adapter readiness and all six final W0 performance lanes remain open.
+
+The preceding [settled failure occurrence follow-through](W1%20Settled%20Failure%20Occurrences.md) isolates post-cleanup conversion, buffered reader cleanup, optional assessment and recovery-policy getters, and preserves initialization diagnostics and stack before cleanup can overwrite a reused exception. Its 40 new cases pass within 4,984 broad local passes. Subsequent row/completion evidence is above; added successful-path scope costs remain unmeasured.
+
+The preceding [no-dispatch recovery restriction follow-through](W1%20No-Dispatch%20Recovery%20Restrictions.md) prevents five async adapters from erasing provider Initialization/Lost evidence and shares its failure-only normalization with synchronous raw execution. All 30 new cases and 4,944 broad local cases pass. Its eager read/relation assessment gap is addressed by the follow-through above.
+
+The preceding [raw execution diagnostics slice](W1%20Raw%20Execution%20Diagnostics.md) carries standalone actual/absent provider identity through eager and reader failures, consumes current command-specific synchronous no-dispatch evidence and isolates cleanup/assessment occurrences. Its 116 new cases pass within 4,914 broad local passes. Its async no-dispatch restriction gap is addressed by the follow-through above.
+
+The preceding [administrative session diagnostics slice](W1%20Administrative%20Session%20Diagnostics.md) isolates each session-cleanup and availability-classifier occurrence and classifies known missing-session guards without guessing provider causes. Its 32 new cases pass within 4,798 broad local passes. Standalone raw attribution, remaining dispatch-evidence consumers, complete classification/I/O mapping, adapter readiness and measured coordination costs remained open at that checkpoint.
+
+The [administrative failure classification follow-through](W1%20Administrative%20Failure%20Classification.md) distinguishes local probe/parser failures, known incomplete-result/command-lifetime violations and scoped logger notifications. Its 26 new cases and six strengthened metadata cases pass within 4,766 broad local passes. Administrative session/preflight attribution, standalone provider/raw paths, complete I/O mapping, adapter readiness and all six final W0 performance lanes remain open.
+
+Execution record and PR-sized slices: [W1 internal execution contracts](W1%20Internal%20Execution%20Contracts.md). The command/reader acquisition foundation is internal and is not wired into production providers. The [transaction ownership and initialization foundation](W1%20Transaction%20Ownership%20and%20Initialization.md) shares leases with the existing synchronous mutation/completion guard, while native initialization, complete transaction/source orchestration and the full W1 exit gate remain open.
+
+The merged [owned reads](W1%20Owned%20Read%20Execution.md), [query/relation ownership](W1%20Query%20and%20Relation%20Ownership.md), [async reader enumeration](W1%20Async%20Reader%20Enumeration.md), [read failure/recovery](W1%20Read%20Failure%20and%20Recovery.md) and [automatic recovery rollback](W1%20Automatic%20Recovery%20Rollback.md) establish bounded ownership and recovery contracts. The subsequent [helper lifetime/draining slice](W1%20Helper%20Lifetime%20and%20Draining.md) adds internal callback completion and tracked-work handoff. The [eager read follow-through](W1%20Eager%20Read%20Failure%20Reporting.md) covers pending eager failure observation and independent owned command/reader cleanup. The [managed async completion slice](W1%20Managed%20Async%20Completion.md) connects confirmation, recovery and helper cleanup to existing cache/mutable finalization. The [W1 completion audit](W1%20Completion%20Audit.md) tracks every remaining contract, integration and evidence gate; native/public wiring and provider/host options remain in their later waves.
+
 Required work:
 
 - introduce internal async provider/access/source interfaces without changing public support claims
@@ -190,6 +229,8 @@ Required work:
 - add focused cancellation/failure tests with deterministic controllable providers
 - keep synchronous implementations direct
 
+The [async relation loading slice](W1%20Async%20Relation%20Loading.md) adds shared synchronous/asynchronous cold-load coordination, independent waiting cancellation and generation-safe buffered publication with controllable evidence. The [relation keys and targets follow-through](W1%20Relation%20Keys%20and%20Targets.md) reconciles converted/binary/composite keys, GUID writer capture and keyless candidate-key views, fixing async rejection and synchronous false cache identity. The [owning-root disposal slice](W1%20Owning%20Root%20Disposal.md) adds internal shared disposal state, independent cleanup/failure preservation and safe owned-maintenance shutdown without draining dependent application work. It also clarifies internal adapter compatibility readiness versus W2 production wiring under the accepted limited W1 exception. [Async provisioning](W1%20Async%20Provisioning.md) captures registration/script inputs and integrates explicit internal execution with owned command/session cleanup and partial-effect failure handling. [Async metadata reads](W1%20Async%20Metadata%20Reads.md) adds captured import/runtime separation, sequential reader/scalar commands, per-command timeout/token propagation and complete publication after owned cleanup. [Async existence probes](W1%20Async%20Existence%20Probes.md) adds captured local/scalar/first-row execution and availability-only failure mapping with cancellation and cleanup protection. [Async journal mode and the setup audit](W1%20Async%20Journal%20Mode%20and%20Setup%20Audit.md) adds captured internal non-query execution, independent cleanup and confirmed-command cancellation behavior while preserving existing synchronous constructor/setup boundaries. [Failure correlation and admission diagnostics](W1%20Failure%20Correlation%20and%20Admission%20Diagnostics.md) adds immutable operation/provider identity, isolated overlap snapshots and raw-command/completion/helper integration. [Async read correlation](W1%20Async%20Read%20Correlation.md) carries explicit operation/provider identity through captured SQL queries, key lookups, relations and deferred raw/model reads while preserving child recovery restrictions. [Async mutation correlation](W1%20Async%20Mutation%20Correlation.md) preserves requested mutation/Save identity through statement execution, private hydration, admission rejection and helper recovery, with distinct local-finalization classification. [Nontransactional correlation](W1%20Nontransactional%20Failure%20Correlation.md) binds Memory and administrative operation kinds, captured provider IDs and explicitly absent standalone identities while preserving nontransactional completion/recovery semantics. [Scoped failure attribution](W1%20Scoped%20Failure%20Attribution.md) rejects stale invocation facts before recovery in common coordinators and preserves owned snapshots across helper draining and metadata parsing. The [initial performance checkpoint](W1%20Initial%20Performance%20Checkpoint.md) captures nine W0 rows twice and a pre-attribution control; all three comparisons require review, including persistent added update allocations and variable timing warnings. [Synchronous read diagnostics](W1%20Synchronous%20Read%20Diagnostics.md) extends attribution to eager read resources and root/private iterator calls, and preserves row-conversion/read failures through both cleanups. The [mutation preflight allocation reduction](W1%20Mutation%20Preflight%20Allocation%20Reduction.md) removes successful-path operation-label allocation while retaining every guard, with complete 48-stage and nine-row comparisons. Update allocation improves to +2.1% versus W0, but cold relation remains +14.6% and neither performance comparison is accepted as a final pass. [Async query telemetry](W1%20Async%20Query%20Telemetry.md) adds captured logical SQL entity/scalar activities and counts through cleanup and local composition, with 39 controllable cases for cancellation, incomplete enumeration, callback failures and activity restoration. [Async mutation telemetry](W1%20Async%20Mutation%20Telemetry.md) preserves original failures through independent observer attempts, maintains write-dependent poisoning and helper recovery, and adds 29 controllable cases while retaining all query-telemetry regressions. [Async transaction telemetry](W1%20Async%20Transaction%20Telemetry.md) adds independent completion reporting without rewriting native certainty, a controllable first-use hook, once-only closure and caller-context preservation inside helper cleanup, with 29 new cases and 4,517 broad local passes. That slice leaves built-in native binding and protected synchronous telemetry unchanged; the later synchronous transaction slice below repairs existing synchronous completion. [Command telemetry](W1%20Command%20Telemetry.md) corrects the existing synchronous provider boundary and adds internal async hooks, independently finalizes reporting and unreturned readers, and preserves command-specific no-dispatch evidence without bypassing assessment or cleanup restrictions. Its 44 new cases and all 141 telemetry cases pass, with 4,561 broad local passes. [Synchronous query telemetry](W1%20Synchronous%20Query%20Telemetry.md) extends failure ownership to synchronous SQL logical queries, including per-call iterator activity restoration, typed entity conversion and exact-key terminals. Its 58 new cases and all 199 reporting cases pass, with 4,619 broad local passes. [Synchronous mutation telemetry](W1%20Synchronous%20Mutation%20Telemetry.md) extends owned reporting through statement cleanup, cache/hydration/lifecycle finalization, requested Save identity, no-dispatch and written-prefix safety, provider assessment and failed-initialization recovery. Its 58 new cases and all 257 reporting cases pass, with 4,677 broad local passes. [Synchronous transaction telemetry](W1%20Synchronous%20Transaction%20Telemetry.md) now records native certainty before observers, composes native cleanup with managed finalization, makes failed telemetry startup terminal and reports once under the requested completion kind. Its 41 new cases and all 298 reporting cases pass, with 4,718 broad local passes and clean core/SQLite/MySQL builds for .NET 8/9/10. [Completion failure classification](W1%20Completion%20Failure%20Classification.md) adds known local causes, distinct notification/cache-recovery stages and immutable capture at each cache failure, retaining specific nested diagnostics and disposal-only recovery after failed cache recovery. Its 22 new cases and all 4,740 broad local cases pass. Isolated scope/coordination costs, the remaining benchmark lanes, higher synchronous orchestration/classification, administrative telemetry and the final cross-family audit remain explicit completion gates.
+
 Exit gate:
 
 - the contracts can express every inventoried I/O path
@@ -197,6 +238,10 @@ Exit gate:
 - no public API is frozen before provider feasibility is proven
 
 ### W2: Native Provider Async Execution
+
+Execution record: [W2 Native Provider Async Execution](W2%20Native%20Provider%20Async%20Execution.md). The user accepted one draft PR with incremental commits/reviews and continued provider development pending official SQLite 10.0.13 adoption on 2026-09-24. This scheduling decision preserves W0-F1, SQLite acceptance and release gates.
+
+**Closed, 2026-09-28:** [W2 closeout](W2%20Closeout.md) records reviewer confirmation of all four fixes in `7b6607b6`, no additional actionable findings, and the user's explicit authorization to merge PR #229 into `v0.10`. Clean full Debug and Release matrices each pass 8,558/8,558 tests; the earlier performance captures retain their original runtime identity. All further performance work moves to the post-feature W8 effort below; SQLite adoption and affected reruns continue when suitable official versions become available. These accepted follow-ups carry forward without being declared complete. W3 is the next implementation wave.
 
 Required work:
 
@@ -214,9 +259,13 @@ Exit gate:
 
 ### W3: Public Async Surface
 
+Execution record: [W3 Public Async Surface](W3%20Public%20Async%20Surface.md). On 2026-09-28 the user authorized one draft PR against `v0.10` with incremental commits/pushes and explicitly retained runtime schema validation in W5. Inventory A05-A07 and their supporting validation types/behavior remain W5; B16 remains W4/W5 integration evidence.
+
+**Closed, 2026-09-29:** the [W3 closeout](W3%20Closeout.md) records reviewer acceptance, all review findings resolved through `2988aeac`, and the user's authorization to merge PR #230. All 4,971 Release quick-plan tests and twelve required CI checks pass; .NET 8/9/10 Release builds have zero warnings/errors. W4 is the next implementation wave. Runtime validation remains W5; performance and final release evidence retain their W8/W9 gates.
+
 Required work:
 
-- expose the audited async query, relation, mutation, transaction, and validation operations
+- expose the audited async query, relation, mutation, transaction, lower-level, probe, metadata, and provisioning operations; runtime schema validation remains W5
 - add XML/API documentation and focused examples
 - validate overload consistency, optional final `CancellationToken` parameters, generated `<PropertyName>Async` methods, and synchronous transaction construction against the API decision record
 - run ApiCompat and review every public addition or change
@@ -230,11 +279,29 @@ Exit gate:
 
 ### W4: DI, Hosting, And Unit Of Work
 
+**Implementation checkpoint, 2026-10-12:** the [W4 execution record](W4%20DI%20Hosting%20and%20Unit%20of%20Work.md#w46-package-contract-and-documentation-handoff) records completed implementation and functional/package/documentation gates in PR #251. Review acceptance, final PR checks and merge remain separate. The implemented disposable singleton/scoped keyed-plus-default restriction follows the alias proof; the compiled signatures and capability boundaries are recorded in the handoff.
+
+**Review amendment, 2026-10-12:** the current work and exit gates below incorporate H10-3's explicit rollback intent and optional results, superseding mandatory result handling in the earlier checkpoint. The accepted [rollback-request admission contract](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#rollback-request-admission) is synchronous, accepts during active work, and throws on invalid lifetime. All four PR #250 findings and the additional lifecycle clarification have recorded dispositions; existing runtime safety rules and implementation proof gates remain required.
+
+**Design checkpoint, 2026-10-05:** [H10-1](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#h10-1-integration-in-existing-packages) through [H10-10](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#h10-10-existing-instance-ownership-handoff) cover the broad W4 design: existing-package integration, singleton read infrastructure, explicit composable units of work and native results, same-model keyed registrations, ownership/shutdown, nullable/no-value results, generated services, session/owner/factory contracts, typed registration/options precedence, and explicit existing-instance ownership handoff. H10-9 narrows factories to always-container-owned results; borrowed databases use instance registration. H10-10 settles explicit transfer on successful first activation: application ownership before handoff, including never-resolved registrations and activation failure, and container ownership afterward. No further broad architecture discussion is required before preparing implementation. Public overload/annotation/spelling work and activation/disposal, generator, runtime, and dependency evidence remain implementation gates. Basic keyed registration and service generation/result handling belong to W4; live reconfiguration, distributed transactions, native C# union activation, and broader ThrowAway replacement remain outside the slice. This does not start implementation or close W4.
+
 Required work:
 
-- establish the host-integration package boundary and dependency graph
-- implement generated-database/provider registration
+- implement H10-1's existing-package integration boundary and verify the required Microsoft.Extensions dependency graph
+- before dependent registration/generator wiring, complete [H10-5's alias registration proof](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#alias-registration-proof) with consumer-shaped fixtures against supported container APIs; record the mechanism and supported combinations, explicitly amending/restricting any unachievable identity/ownership/lifetime promise
+- implement generated-database/provider registration with H10-2 singleton identity and no per-scope read-root construction
+- implement H10-4's model/key registration identity, same-model multi-provider/multi-server selection, coherent keyed services, explicit default aliases, and duplicate/missing-target diagnostics
+- capture and validate configuration on first resolution without provider creation during registration/container construction or live reconfiguration afterward; preserve programmatic registration without required logging/configuration services
+- implement H10-9's typed per-registration options, defaults/binding/code precedence, ordered code callbacks, explicit literal/name connection-source replacement, and ambiguity diagnostics
 - expose read access and explicit unit-of-work factory contracts
+- apply [H10-8](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#h10-8-session-owner-and-factory-contracts), accepted 2026-10-05: separate participant contract, owner inheritance on the existing transaction where practical, synchronous logical creation and owned execution helpers, session-aware model helpers, and distinct business/operational diagnostics
+- complete H10-8's [generated helper source compatibility gate](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#generated-helper-source-compatibility) before freezing the overload strategy; concrete typed-transaction forwarding overloads are a candidate pending full consumer compilation, not an accepted implementation requirement
+- implement H10-8's [participant prepared-execution route](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#prepared-execution-through-participants) for scalar/row and sequence results in sync/async forms without exposing raw provider/completion access; keep member placement/signatures open until source-compatibility and runtime verification passes
+- implement H10-3's [explicit rollback intent](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#explicit-rollback-intent-and-optional-results), amended 2026-10-12: general owning helpers and generated owner/participant entry points support ordinary/custom/native/no-value returns, with explicit requests as the sole application veto and existing integrity/cancellation/recovery guards preserved
+- implement synchronous rollback-request admission coordinated with new-execution and completion admission: normal return guarantees the veto, active commands/readers may continue, new execution is rejected, repeated requests preserve the first reason, and invalid lifetimes throw; retain owner-only recovery and unfinished-callback handling
+- apply [H10-6](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#h10-6-nullable-and-no-value-results), amended 2026-10-12, to optional nullable/no-value result conveniences and guarded invalid-default inspection without transaction-state effects; keep result-aware completion an explicit opt-in and retain non-null rollback reasons
+- implement [H10-7](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#h10-7-generated-service-authoring-and-wiring), accepted 2026-10-05: explicit constructor factory, private business body, matching sync/async wrappers, keyed/default service activation, and explicit application-service lifetimes; participants use the supplied session's database/provider identity
+- implement H10-5/H10-9's always-owned factories and borrowed instances by default, with H10-10 explicit transfer on successful first activation; preserve application ownership until handoff and one container owner across aliases afterward, retaining existing synchronous/asynchronous root cleanup contracts
 - integrate logging and options validation
 - test scopes, concurrent requests, nested service participation, cancellation, terminal failures, and shutdown
 - document ownership without implying EF `DbContext` semantics
@@ -242,59 +309,63 @@ Required work:
 Exit gate:
 
 - ASP.NET Core and Generic Host consumer fixtures resolve and dispose services correctly
+- keyed and default resolutions share the intended registration's existing service graph, with separate caches/settings across registrations and one disposal owner per graph
+- constructed/factory-created databases are container-owned; supplied instances remain application-owned unless explicitly transferred; shutdown evidence covers operation-before-root ordering and preserved cleanup failures
+- disposal invocation counts and underlying cleanup are asserted separately: owned DataLinq roots retain once-only resource cleanup, borrowed instances receive zero container disposal calls and remain usable through every alias, and generated disposable services receive one appropriate cleanup invocation per owned activation during successful shutdown
+- alias evidence covers concrete/base/keyed/default resolution orders, repeated resolutions and independent scopes, all supported service lifetimes, and `IDisposable`/`IAsyncDisposable`/dual-interface services under both shutdown modes; independent transient resolutions stay distinct, and alias forwarding does not duplicate activation or disposal
+- constructor injection and dynamic lookup distinguish same-model provider/server targets; settings remain fixed after first resolution, with duplicate/missing-target failures and no implicit default selection
+- bound provider settings and explicit overrides obey H10-9 precedence and remain isolated by registration; explicit connection-source replacement removes the bound alternative, effective ambiguity fails, and supplied instances retain their existing settings
+- H10-10 instance transfer occurs on successful first activation; never-resolved shutdown and failure before handoff leave application ownership intact, later failure leaves container ownership intact, and factories expose no borrowed-result mode
 - transaction state cannot leak across scopes
 - unit-of-work failure semantics match the existing SQL mutable lifecycle
+- full H10-8 interface and generated helper binding preserves transaction return values/constraints and borrowed rights; typed original rollback reasons and existing post-cleanup failure snapshots remain available
+- unchanged baseline consumers compile for sync/async `Insert`/`Update`/`Save` alongside new session consumers across supported targets/configurations, covering static transaction/session types, applicable immutable/mutable and delegate forms, named arguments, and cancellation tokens; verify selected return types and owning/participating behavior alongside API/binary compatibility checks
+- participant prepared execution retains the supplied target/transaction even when the standalone factory selects another registration; all four result/execution shapes preserve capture, cancellation, active-reader/veto/deferred-lifetime rules and existing Memory/fake capability limits, with unchanged source-taking consumers compiling alongside new participant consumers
+- generated and handwritten nested services preserve explicit vetoes even when markers are ignored/mapped, but do not infer rollback from failure/default return values; caught child/inspection exceptions can leave prior writes committable when no request or runtime integrity restriction blocks commit
+- deterministic runtime/provider fixtures prove both rollback-request/commit orderings, request/new-execution ordering, first-reason publication, active-command/reader continuation, unused-enumerator rejection after a veto, and exceptions after completion admission/helper closure; no late accepted veto, provider interruption, or weakened unfinished-callback recovery
+- general owners throw after veto-driven rollback/cleanup; explicitly selected result-aware conveniences return valid rollback outcomes only after an actual request, confirmed rollback/no started work, and successful cleanup; escaping exceptions retain existing operational recovery and failure reporting
+- optional native `TryUnwrap` accepts null successes, reports valid rollback cases, and throws for uninitialized results without persistent poisoning; ordinary/custom/no-value returns need no native wrapper, and null rollback reasons are rejected
+- primary/traditional-constructor generated services support direct construction and all three chosen lifetimes; keyed/default activation preserves identity, tokens are forwarded, participating wrappers preserve explicit vetoes without interpreting returned cases, and invalid authoring shapes produce compiler diagnostics
 
 ### W5: Startup Schema Validation
+
+**Implementation handoff, 2026-11-01:** [W5 Startup Schema Validation](W5%20Startup%20Schema%20Validation.md#consolidated-w5-candidate-and-review-handoff-2026-11-01) reconciles W5.0–W5.7 in one PR (#254). Clean candidate `0.10.0-w5.9479fe97` passes 9,532 full-plan and 5,437 quick-plan cases, actual .NET 8/9/10 packed/published consumers and native server case-mode checks with explicit mode-2 unavailability. [Compiled contracts and exact receipts](../../../../test-infra/api-compatibility/w5/README.md) reconcile A05–A07/B16, unchanged W3 API findings and the raw failed platform token gate. All eight platform smoke executions pass; friend-metadata false positives and SQLite varargs warnings remain explicit release-review obligations. Reviewer acceptance and merge remain open, and W8/W9 acceptance is not claimed.
 
 Required work:
 
 - expose the structured runtime validation service
-- integrate fail-fast/warning/disabled host policies
+- integrate fail-startup/warning-only/disabled host policies with D04's sequential collection and public outcomes
 - propagate cancellation and timeout through provider metadata reads
-- redact secrets and preserve actionable differences
+- implement D05's accepted exception/diagnostic contract: actual messages without sanitization, concise logs, full in-process context, normal exception chaining and preserved cancellation
+- verify direct and hosted validation in a published app without `datalinq.json`, companion config or model source files; use compiled provider metadata and runtime options, and ignore unrelated tooling configuration
 - test multiple targets, deterministic ordering, partial failures, and host-startup behavior
+- retain H10-4's model/key target identity and reuse existing registrations without duplicate provider construction or validation through default aliases
 
 Exit gate:
 
 - startup validation proves no hidden database access when disabled
-- fail-fast and warning policies consume one semantic result
+- fail-startup and warning-only policies consume one semantic result
 - no migration or repair path exists in the host adapter
 
 ### W6: Testing Support
 
-#### W6A: Builders, Relations, And Memory Fixtures
+**Scope accepted on 2026-11-14.** The public package and namespace are `DataLinq.Testing`. W6 uses existing session mutations for all seeding and introduces zero public mock types. The earlier row/graph builders, typed handles and automatic FK propagation are deferred. [W6 contract](W6%20Testing%20Support.md)
 
-May proceed after W1 establishes the relevant read/cancellation contracts.
+#### W6A: SQLite fixture and transactional seeding
 
-Required work:
+- Rename the internal harness to `DataLinq.TestInfrastructure` and update its consumers. Add the new public project, package inventory and API documentation.
+- Create an isolated SQLite-in-memory schema with enforced FKs and deterministic resource cleanup.
+- Provide sync and async seed callbacks, with void and result-returning forms. Test a single insert, dependent inserts using returned keys, cancellation and rollback on failure.
 
-- relation/reference doubles
-- metadata-aware immutable builder
-- relation graph builder
-- Memory fixture and reset adapter
-- deterministic test data support required by those builders
+#### W6B: Application workflows and DI replacement
 
-#### W6B: Fake Unit Of Work And DI Replacement
-
-Begins only after W4 freezes the real unit-of-work contract.
-
-Required work:
-
-- fake unit of work and failure injection
-- DI replacements for Memory-backed reads and fake writes
-- distinctly named SQLite-in-memory provider helper
-- docs/examples that separate test guarantees
-
-Exit gate:
-
-- builders preserve actual metadata/key/relation invariants
-- Memory helpers do not widen Memory capabilities
-- fake write behavior mirrors the public unit-of-work lifecycle without simulating provider semantics
+- Give a handler the real W4 factory directly or replace its configured database in a test host. Exercise successful writes and a constraint failure that rolls back an earlier write.
+- Route the target model/key, default alias and generated services to the borrowed fixture. Validate its initialized schema when W5 validation is enabled.
+- Verify persisted state independently of the fixture cache. Cover host/fixture lifetimes and external .NET 8/9/10 consumers. Keep provider-specific and existing Memory regression evidence in their respective suites.
 
 ### W7: Source Alias Correctness
 
-May proceed independently after W0.
+W7 may proceed independently after W0. The [W7 implementation plan](W7%20Source%20Alias%20Correctness.md) records the agreed property and tooling scope, implementation sequence and acceptance tests.
 
 Required work:
 
@@ -309,12 +380,14 @@ Exit gate: all acceptance criteria in [issue #93](https://github.com/bazer/DataL
 
 ### W8: Provisional Integration Evidence
 
+**Performance scheduling, accepted by the user on 2026-09-28:** after all 0.10 features are implemented, perform one focused effort to investigate and optimize performance, then make the explicit acceptance decision. Further per-wave performance work, including W2's remaining allocation/latency investigation, is deferred to this phase. Preserve the existing W0/W1/W2 baselines, profiles, warnings and timing uncertainty. Optimize against attributed costs without weakening correctness, complete affected verification after changes, and only then freeze the W9 candidate. Existing functional/telemetry correctness and required CI checks continue during feature development.
+
 Required work:
 
 - full quick and provider matrices
 - API/package/consumer-smoke checks
 - affected compatibility and browser graphs
-- benchmark comparison and telemetry review
+- focused post-feature performance investigation, justified optimization, benchmark comparison and explicit performance/telemetry disposition
 - DocFX and link validation
 - public documentation draft based on implemented behavior only
 
@@ -339,8 +412,8 @@ Exit gate: all requirements in the [release evidence plan](Release%20Evidence%20
 ## Safe Parallel Lanes
 
 - W7 can run beside W1-W6 after W0.
-- W6A can begin after W1 while provider work continues, but it cannot invent a second query engine.
-- H10 package scaffolding may begin during W3, but public lifetimes cannot freeze until W3 contracts are stable.
+- W6A consumes the established SQLite/W4 runtime; fixture tooling must not invent a second query or transaction engine.
+- H10 integration scaffolding may begin during W3, but public lifetimes cannot freeze until W3 contracts are stable; H10-1 places it in existing packages.
 - Release tooling can add new suite/package registrations incrementally, but final evidence waits for W8/W9.
 - Documentation plans and examples may be drafted early; shipped-behavior wording waits for W9.
 
@@ -353,7 +426,7 @@ The accepted [branch, PR and benchmark workflow](Branch%20PR%20and%20Benchmark%2
 3. Provider changes preserve the other providers or land behind an internal unused seam until parity is ready.
 4. Public API additions require XML docs, ApiCompat review, and at least one consumer-shaped test.
 5. New packages enter central versions, pack tooling, inspection, consumer smoke, and compatibility inventories together.
-6. Testing helpers consume production metadata/Memory/unit-of-work contracts rather than copying semantics.
+6. W6 testing helpers consume production metadata/SQLite/unit-of-work contracts rather than copying semantics; new Memory integration is deferred.
 7. Public docs do not describe a workstream as shipped until W9 evidence is green.
 8. No commit may quietly add an explicitly excluded feature because a nearby abstraction makes it convenient.
 

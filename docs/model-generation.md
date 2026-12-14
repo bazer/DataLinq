@@ -92,13 +92,27 @@ Use `--all` or `--recursive` only when you actually want batch regeneration acro
 
 After regeneration, use [Schema Validation and Diff](Schema%20Validation%20and%20Diff.md) when you need to prove the generated model still matches the live database or produce a reviewable additive SQL suggestion script.
 
+### Aliases during regeneration
+
+The 0.10 [source generator](internals/Source%20Generator.md#source-aliases-in-010) resolves C# aliases at build time. The CLI reads source files without loading your project's compilation. Use direct type names in mapped properties and default expressions you want to regenerate.
+
+For example, given `using S = MyApp.AccountStatus;`, write `[Default(AccountStatus.Active)]` with `AccountStatus` in scope. Even if the property type is already `AccountStatus`, a default written as `[Default(S.Active)]` depends on the alias.
+
+If the reader finds an in-scope alias in a property type or default, it reports the model, property and source span and stops before replacing files. This includes global aliases declared in a separate file under `ModelDirectory`. The reader cannot distinguish an alias declared outside the supplied files from an ordinary custom type.
+
+The CLI omits a suggested edit when regeneration cannot represent the type. This includes arrays with nullable elements such as `string?[]` and enums whose type or member names require escaping, such as `@enum` or `@default`. A nullable array such as `byte[]?` is supported.
+
+When a diagnostic omits a replacement for a default, write the intended constant as a literal. For example, with `using I = System.Int32;`, use `[Default(1)]` for `[Default((I)1.9)]` and `[Default(2147483647)]` for `[Default(I.MaxValue)]`. The reader checks suggested casts against the C# constant because numeric conversions can round differently.
+
 ## Enum Preservation
 
 MySQL and MariaDB `ENUM` columns can generate C# enum declarations. Regeneration handles the common source-preservation cases:
 
 - if the enum is not represented in source yet, generation can emit a C# enum declaration
-- if the enum declaration is already in the model file, regeneration keeps it
+- if an enum is declared in the model file, regeneration keeps one declaration in its original scope, even when several properties share it
 - if the property references an enum declared elsewhere, regeneration keeps the property type and `[Enum(...)]` metadata without duplicating the enum declaration
+
+For a qualified type such as `MyApp.Account.Status?`, the reader checks that `Status` refers to the same enum before regenerating its declaration in the model file. If it cannot establish that match, it stops before overwriting the file.
 
 SQLite has no native enum metadata. Define enum semantics in C# when you need them.
 

@@ -1,10 +1,12 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Threading;
+using System.Threading.Tasks;
 using DataLinq.Exceptions;
+using DataLinq.Execution;
 using DataLinq.Instances;
 using DataLinq.Interfaces;
 using DataLinq.Metadata;
@@ -92,7 +94,7 @@ internal sealed record TransactionFailure(
 /// <summary>
 /// Represents a database transaction.
 /// </summary>
-public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction>
+public partial class Transaction : DataSourceAccess, IDisposable, IAsyncDisposable, IEquatable<Transaction>
 {
     private static uint transactionCount = 0;
     private readonly List<StateChange> successfulChanges = [];
@@ -100,8 +102,8 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
         new(ReferenceEqualityComparer.Instance);
     private readonly bool isAttachedTransaction;
     private TransactionFailure? failure;
-    private int exclusiveOperationState;
-    private int internalReadThreadId;
+    internal TransactionOperationGate ExecutionGate { get; }
+    internal RecoveryRollbackSettings RecoverySettings { get; }
     private int managedCommitFinalizationState;
     private int deferredCommittedStatus;
     private int managedRollbackFinalizationState;
@@ -111,6 +113,53 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
     internal bool IsDisposed => Volatile.Read(ref disposeState) != 0;
     internal TransactionFailure? Failure => Volatile.Read(ref failure);
     internal bool IsPoisoned => Failure is not null;
+    private ExecutionFailureContext? asyncFailureContext;
+    internal ExecutionFailureContext? AsyncFailureContext => Volatile.Read(ref asyncFailureContext);
+
+    internal void RecordAsyncReadFailure(TransactionOperationGate.Step owner, ExecutionFailureContext context)
+    {
+        ExecutionGate.ValidateStep(owner);
+        Volatile.Write(ref asyncFailureContext, context);
+    }
+
+    private void EnsureAsyncRecoveryAllowed(string operation, ExecutionRecoveryActions required)
+    {
+        if (DatabaseAccess.SynchronousResourceUnavailable ||
+            DatabaseAccess is IAsyncTransactionCompletion { InitializationState: TransactionInitializationState.Failed or TransactionInitializationState.Disposed })
+            throw new InvalidOperationException($"Cannot {operation} after transaction initialization became unusable; only disposal is permitted.");
+        var context = AsyncFailureContext;
+        if (context is not null && (context.Recovery & required) == 0)
+            throw new InvalidOperationException(
+                $"Cannot {operation} through transaction {TransactionID} after execution failed. " +
+                $"Permitted recovery: {context.Recovery}. A released execution slot does not establish transaction integrity.");
+    }
+
+    private void UpdateAsyncRecovery(ExecutionCompletion completion, ExecutionRecoveryActions recovery)
+    {
+        var context = AsyncFailureContext;
+        if (context is not null)
+            Volatile.Write(ref asyncFailureContext, context.AfterRecovery(completion, recovery));
+    }
+
+    private void UpdateAsyncRecoveryAfterCommitFailure()
+    {
+        var context = AsyncFailureContext;
+        if (context is null)
+            return;
+        var recovery = ExecutionRecoveryActions.Dispose;
+        try
+        {
+            if ((context.Recovery & ExecutionRecoveryActions.Rollback) != 0 &&
+                Status is not (DatabaseTransactionStatus.Committed or DatabaseTransactionStatus.RolledBack))
+                recovery |= ExecutionRecoveryActions.Rollback;
+        }
+        catch
+        {
+            // An unavailable provider state is not evidence that rollback is safe,
+            // and inspecting it must not replace the original completion failure.
+        }
+        UpdateAsyncRecovery(ExecutionCompletion.Unknown, recovery);
+    }
 
     /// <summary>
     /// Gets the ID of the transaction.
@@ -165,6 +214,7 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
     /// <param name="type">The type of the transaction.</param>
     public Transaction(IDatabaseProvider databaseProvider, TransactionType type) : base(databaseProvider)
     {
+        RecoverySettings = new RecoveryRollbackSettings(databaseProvider.ExecutionOptions.RecoveryRollbackTimeout);
         //Provider = databaseProvider;
         DatabaseAccess = databaseProvider.GetNewDatabaseTransaction(type);
         DatabaseAccess.OnStatusChanged += HandleDatabaseStatusChanged;
@@ -172,7 +222,9 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
         isAttachedTransaction = false;
 
         TransactionID = Interlocked.Increment(ref transactionCount);
+        ExecutionGate = new TransactionOperationGate(TransactionID, Provider.TelemetryInstanceId);
         MutableOwnership = new MutableTransactionOwnership(databaseProvider, TransactionID);
+        DatabaseAccess.BindManagedTransaction(this);
     }
 
     /// <summary>
@@ -189,6 +241,7 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
     /// </remarks>
     public Transaction(IDatabaseProvider databaseProvider, IDbTransaction dbTransaction, TransactionType type) : base(databaseProvider)
     {
+        RecoverySettings = new RecoveryRollbackSettings(databaseProvider.ExecutionOptions.RecoveryRollbackTimeout);
         //Provider = databaseProvider;
         DatabaseAccess = databaseProvider.AttachDatabaseTransaction(dbTransaction, type);
         DatabaseAccess.OnStatusChanged += HandleDatabaseStatusChanged;
@@ -196,7 +249,9 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
         isAttachedTransaction = true;
 
         TransactionID = Interlocked.Increment(ref transactionCount);
+        ExecutionGate = new TransactionOperationGate(TransactionID, Provider.TelemetryInstanceId);
         MutableOwnership = new MutableTransactionOwnership(databaseProvider, TransactionID);
+        DatabaseAccess.BindManagedTransaction(this);
     }
 
     /// <summary>
@@ -206,21 +261,7 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
     /// <param name="model">The model to insert.</param>
     /// <returns>The inserted model.</returns>
     public T Insert<T>(Mutable<T> model) where T : class, IImmutableInstance
-    {
-        ArgumentNullException.ThrowIfNull(model);
-        var snapshot = MutationPreflight.CaptureAndEnsure(
-            this,
-            model,
-            TransactionChangeType.Insert);
-
-        var change = new StateChange(
-            model,
-            model.Metadata().Table,
-            TransactionChangeType.Insert,
-            snapshot);
-        return ExecutePreflightedStateChange(change) as T ??
-            throw new ModelLoadFailureException(change.PrimaryKeys);
-    }
+        => ExecuteSingleMutation(model, TransactionChangeType.Insert, ExecutionOperationKind.Insert);
 
     /// <summary>
     /// Applies changes to a new mutable row and inserts it.
@@ -258,9 +299,11 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
         ArgumentNullException.ThrowIfNull(models);
         EnsureMutationPreflight(TransactionChangeType.Insert, typeof(T));
 
-        return models
-            .Select(Insert)
-            .ToList();
+        var results = new List<T>();
+        foreach (var model in models)
+            results.Add(ExecuteSingleMutation(model, TransactionChangeType.Insert, ExecutionOperationKind.Insert,
+                hasBatchPrefix: results.Count != 0));
+        return results;
     }
 
     /// <summary>
@@ -270,28 +313,7 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
     /// <param name="model">The model to update.</param>
     /// <returns>The updated model.</returns>
     public T Update<T>(Mutable<T> model) where T : class, IImmutableInstance
-    {
-        ArgumentNullException.ThrowIfNull(model);
-        var snapshot = MutationPreflight.CaptureAndEnsure(
-            this,
-            model,
-            TransactionChangeType.Update);
-
-        var change = new StateChange(
-            model,
-            model.Metadata().Table,
-            TransactionChangeType.Update,
-            snapshot);
-
-        // If there are no changes to save, skip saving and return the model from the cache directly.
-        if (change.Snapshot.IsEmpty)
-        {
-            return GetModelFromCache(model) ?? throw new ModelLoadFailureException(model.PrimaryKeys());
-        }
-
-        return ExecutePreflightedStateChange(change) as T ??
-            throw new ModelLoadFailureException(change.PrimaryKeys);
-    }
+        => ExecuteSingleMutation(model, TransactionChangeType.Update, ExecutionOperationKind.Update);
 
     /// <summary>
     /// Applies changes to an existing mutable row and updates it.
@@ -344,10 +366,8 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
     {
         ArgumentNullException.ThrowIfNull(model);
 
-        if (model.IsNew())
-            return Insert(model);
-        else
-            return Update(model);
+        return ExecuteSingleMutation(model, model.IsNew() ? TransactionChangeType.Insert : TransactionChangeType.Update,
+            ExecutionOperationKind.Save);
     }
 
     /// <summary>
@@ -357,7 +377,7 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
     /// <param name="model">The model to insert or update.</param>
     /// <param name="changes">The changes to apply to the model.</param>
     /// <returns>The inserted or updated model.</returns>
-    public T Save<T>(T model, Action<Mutable<T>> changes) where T : class, IImmutableInstance
+    public T Save<T>(T? model, Action<Mutable<T>> changes) where T : class, IImmutableInstance
     {
         ArgumentNullException.ThrowIfNull(changes);
         var mut = model == null
@@ -374,7 +394,7 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
     /// <param name="model">The model to insert or update.</param>
     /// <param name="changes">The changes to apply to the model.</param>
     /// <returns>The inserted or updated model.</returns>
-    public T Save<T>(Mutable<T> model, Action<Mutable<T>> changes) where T : class, IImmutableInstance
+    public T Save<T>(Mutable<T>? model, Action<Mutable<T>> changes) where T : class, IImmutableInstance
     {
         var mut = model ?? new Mutable<T>();
 
@@ -393,7 +413,7 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
         var operation = model.IsNew()
             ? TransactionChangeType.Insert
             : TransactionChangeType.Update;
-        EnsureMutationPreflight(model, operation);
+        MutationPreflight.Ensure(this, model, operation, ExecutionOperationKind.Save);
 
         changes(model);
 
@@ -417,7 +437,7 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
             model.Metadata().Table,
             TransactionChangeType.Delete,
             snapshot);
-        _ = ExecutePreflightedStateChange(change);
+        _ = ExecutePreflightedStateChange(change, ExecutionOperationKind.Delete);
     }
 
     /// <summary>
@@ -427,20 +447,23 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
     /// <param name="query">The query to execute.</param>
     /// <returns>The models returned by the query.</returns>
     public override IEnumerable<T> GetFromQuery<T>(string query)
-    {
-        EnsureCanRead("execute a query");
-        var table = Provider.Metadata.GetTableModel(typeof(T)).Table;
+        => SyncRawModelEnumerable.Create(this, owner => CaptureRawModelPlan<T>(
+            () => DatabaseAccess.CaptureRawModelReader(query, owner), "transaction-query"));
 
-        foreach (var reader in DatabaseAccess.ReadReader(query))
+    private SyncRawModelPlan<T> CaptureRawModelPlan<T>(Func<ISyncRawModelReaderSource> bindReader, string sourceName)
+        where T : IModel
+    {
+        var table = Provider.Metadata.GetTableModel(typeof(T)).Table;
+        return new(bindReader(), reader =>
         {
             var rowData = new RowData(
                 reader,
                 table,
                 table.Columns,
                 false,
-                $"sql:{Provider.DatabaseType}:transaction-query");
-            yield return InstanceFactory.NewImmutableRow<T>(rowData, this);
-        }
+                $"sql:{Provider.DatabaseType}:{sourceName}");
+            return InstanceFactory.NewImmutableRow<T>(rowData, this);
+        });
     }
 
     /// <summary>
@@ -450,96 +473,18 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
     /// <param name="dbCommand">The command to execute.</param>
     /// <returns>The models returned by the command.</returns>
     public override IEnumerable<T> GetFromCommand<T>(IDbCommand dbCommand)
-    {
-        EnsureCanRead("execute a command query");
-        var table = Provider.Metadata.GetTableModel(typeof(T)).Table;
-
-        foreach (var reader in DatabaseAccess.ReadReader(dbCommand))
-        {
-            var rowData = new RowData(
-                reader,
-                table,
-                table.Columns,
-                false,
-                $"sql:{Provider.DatabaseType}:transaction-command");
-            yield return InstanceFactory.NewImmutableRow<T>(rowData, this);
-        }
-    }
+        => SyncRawModelEnumerable.Create(this, owner => CaptureRawModelPlan<T>(
+            () => DatabaseAccess.CaptureRawModelReader(dbCommand, owner), "transaction-command"));
 
     internal IImmutableInstance? ExecuteStateChange(StateChange change)
     {
         ArgumentNullException.ThrowIfNull(change);
         MutationPreflight.EnsureExecution(this, change);
-        return ExecutePreflightedStateChange(change);
+        return ExecutePreflightedStateChange(change, MutationOperationKind(change.Type));
     }
 
-    private IImmutableInstance? ExecutePreflightedStateChange(StateChange change)
-    {
-        BeginExclusiveOperation("execute a mutation");
-        try
-        {
-            successfulChanges.EnsureCapacity(successfulChanges.Count + 1);
-            if (change.Model is IMutableLifecycle)
-                touchedMutables.EnsureCapacity(touchedMutables.Count + 1);
-
-            if (!change.TryBeginExecution())
-            {
-                throw new InvalidOperationException(
-                    "This state change has already started provider execution and cannot be executed again.");
-            }
-
-            var failureStage = TransactionFailureStage.ProviderStatement;
-            try
-            {
-                change.ExecuteReservedQuery(this);
-
-                failureStage = TransactionFailureStage.PendingCacheApplication;
-                Provider.State.ApplyChanges([change], this);
-                if (!change.HasSameFinalizedMutation())
-                {
-                    throw new InvalidOperationException(
-                        "The mutable assignments changed while the transaction-local cache effect was being applied.");
-                }
-
-                failureStage = TransactionFailureStage.Hydration;
-                var immutable = LoadAuthoritativeStateChange(change);
-                if (!change.HasSameFinalizedMutation())
-                {
-                    throw new InvalidOperationException(
-                        "The mutable assignments changed during authoritative-row hydration.");
-                }
-                change.FinalizeSuccessfulRelationKeys(immutable);
-                if (!change.HasSameFinalizedMutation())
-                {
-                    throw new InvalidOperationException(
-                        "The mutable assignments changed while finalizing authoritative relation impact keys.");
-                }
-
-                failureStage = TransactionFailureStage.LifecycleFinalization;
-                FinalizeSuccessfulStateChange(change, immutable);
-
-                successfulChanges.Add(change);
-                return immutable;
-            }
-            catch (Exception exception)
-            {
-                if (failureStage == TransactionFailureStage.ProviderStatement &&
-                    change.ExecutionPhase == StateChangeExecutionPhase.Hydration)
-                {
-                    failureStage = TransactionFailureStage.Hydration;
-                }
-
-                PoisonMutation(failureStage, exception, change.Model);
-                throw;
-            }
-        }
-        finally
-        {
-            EndExclusiveOperation();
-        }
-    }
-
-    private IImmutableInstance? LoadAuthoritativeStateChange(StateChange change)
+    private IImmutableInstance? LoadAuthoritativeStateChange(
+        StateChange change, TransactionOperationGate.Lease operation)
     {
         if (change.Type == TransactionChangeType.Delete ||
             change.Model is not IMutableLifecycle)
@@ -547,18 +492,11 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
             return null;
         }
 
-        BeginInternalRead();
-        try
-        {
-            return Provider
-                .GetTableCache(change.Table)
-                .GetRow(change.PrimaryKeys, this) ??
-                throw new ModelLoadFailureException(change.PrimaryKeys);
-        }
-        finally
-        {
-            EndInternalRead();
-        }
+        using var step = ExecutionGate.EnterStep(operation);
+        return Provider
+            .GetTableCache(change.Table)
+            .GetOwnedRow(change.PrimaryKeys, this, step) ??
+            throw new ModelLoadFailureException(change.PrimaryKeys);
     }
 
     private void FinalizeSuccessfulStateChange(
@@ -593,7 +531,7 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
     private void PoisonMutation(
         TransactionFailureStage stage,
         Exception cause,
-        IModelInstance currentModel)
+        IModelInstance? currentModel)
     {
         Interlocked.CompareExchange(
             ref failure,
@@ -610,45 +548,75 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
     /// <summary>
     /// Commits the transaction.
     /// </summary>
-    public void Commit()
+    public void Commit() => CommitCore();
+
+    private void CommitCore(TransactionOperationGate.Lease? helperOwner = null)
     {
-        BeginExclusiveOperation("commit");
+        using var diagnostics = ExecutionFailureScope.Begin();
+        var operation = helperOwner ?? BeginExclusiveOperation("commit", completion: true, operationKind: ExecutionOperationKind.Commit);
         try
         {
             EnsureTransactionCanComplete("commit", rejectPoisoned: true);
+            using var completionStep = ExecutionGate.EnterStep(operation);
+            using var telemetry = DatabaseAccess.DeferSynchronousTransactionTelemetry(completionStep);
             Volatile.Write(ref managedCommitFinalizationState, 1);
             try
             {
+                var failures = new ExecutionFailures();
                 try
                 {
                     DatabaseAccess.Commit();
                 }
                 catch (Exception providerFailure)
                 {
-                    var recoveryFailures = FinalizeUncertainCompletionState(
-                        MutableTransactionOutcome.CommitOutcomeUnknown,
-                        MutableInvalidationReason.CommitOutcomeUnknown);
-                    AddManagedCompletionFailureContext(
-                        providerFailure,
-                        operation: "Commit",
-                        MutableInvalidationReason.CommitOutcomeUnknown,
-                        recoveryFailures);
-                    throw;
+                    var observed = ObservedExecutionFailure.Capture(providerFailure);
+                    failures.AddObserved(observed, ExecutionFailureStage.Commit, fallbackOperation: ExecutionOperationKind.Commit);
+                    if (DatabaseAccess.SynchronousCompletion != ExecutionCompletion.Committed)
+                    {
+                        UpdateAsyncRecoveryAfterCommitFailure();
+                        using (ExecutionFailureScope.Begin())
+                        {
+                            var recoveryFailures = FinalizeUncertainCompletionState(
+                                MutableTransactionOutcome.CommitOutcomeUnknown,
+                                MutableInvalidationReason.CommitOutcomeUnknown);
+                            AddManagedCompletionFailureContext(providerFailure, "Commit", MutableInvalidationReason.CommitOutcomeUnknown,
+                                recoveryFailures.Select(item => item.Exception).ToArray());
+                            foreach (var recoveryFailure in recoveryFailures)
+                                failures.AddObserved(recoveryFailure, ExecutionFailureStage.Finalization, ExecutionFailureCause.LocalFinalizationError, ExecutionOperationKind.Commit);
+                        }
+                        telemetry.Complete(failures, ExecutionCompletion.Unknown, ExecutionOperationKind.Commit);
+                        var recovery = ExecutionRecoveryActions.Dispose;
+                        if (!failures.HasCleanupFailure && Status is not (DatabaseTransactionStatus.Committed or DatabaseTransactionStatus.RolledBack) &&
+                            (observed.Context is null || (observed.Context.Recovery & ExecutionRecoveryActions.Rollback) != 0) &&
+                            (AsyncFailureContext is null || (AsyncFailureContext.Recovery & ExecutionRecoveryActions.Rollback) != 0))
+                            recovery |= ExecutionRecoveryActions.Rollback;
+                        PublishSynchronousCompletionFailure(failures, operation, ExecutionOperationKind.Commit, ExecutionCompletion.Unknown, recovery);
+                        failures.ThrowIfAny();
+                    }
                 }
 
-                try
+                UpdateAsyncRecovery(ExecutionCompletion.Committed, ExecutionRecoveryActions.Dispose);
+                using (ExecutionFailureScope.Begin())
                 {
-                    Provider.State.ApplyChanges(successfulChanges);
-                    Provider.State.RemoveTransactionFromCache(this);
-                    PromoteTouchedMutablesAfterCommit();
+                    try
+                    {
+                        FinalizeCommittedState();
+                        Volatile.Write(ref managedCommitFinalizationState, 2);
+                    }
+                    catch (Exception finalizationFailure)
+                    {
+                        failures.AddReported(finalizationFailure, ExecutionFailureStage.Finalization, ExecutionFailureCause.LocalFinalizationError, ExecutionOperationKind.Commit);
+                    }
                 }
-                catch (Exception finalizationFailure)
+                if (Volatile.Read(ref managedCommitFinalizationState) == 2)
                 {
-                    ThrowCommittedStateFinalizationFailure(finalizationFailure);
+                    using var notification = ExecutionFailureScope.Begin();
+                    try { PublishDeferredCommittedStatus(); }
+                    catch (Exception failure) { ExecutionActivity.AddFailure(failures, failure, ExecutionOperationKind.Commit); }
                 }
-
-                Volatile.Write(ref managedCommitFinalizationState, 2);
-                PublishDeferredCommittedStatus();
+                telemetry.Complete(failures, ExecutionCompletion.Committed, ExecutionOperationKind.Commit);
+                PublishSynchronousCompletionFailure(failures, operation, ExecutionOperationKind.Commit, ExecutionCompletion.Committed, ExecutionRecoveryActions.Dispose);
+                failures.ThrowIfAny();
             }
             finally
             {
@@ -658,7 +626,7 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
         }
         finally
         {
-            EndExclusiveOperation();
+            if (helperOwner is null) operation.Dispose();
         }
     }
 
@@ -667,10 +635,13 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
     /// </summary>
     public void Rollback()
     {
-        BeginExclusiveOperation("roll back");
+        using var diagnostics = ExecutionFailureScope.Begin();
+        var operation = BeginExclusiveOperation("roll back", completion: true, operationKind: ExecutionOperationKind.Rollback);
         try
         {
             EnsureTransactionCanComplete("roll back", rejectPoisoned: false);
+            using var completionStep = ExecutionGate.EnterStep(operation);
+            using var telemetry = DatabaseAccess.DeferSynchronousTransactionTelemetry(completionStep);
             Volatile.Write(ref managedRollbackAttempted, 1);
             Volatile.Write(ref managedRollbackFinalizationState, 1);
             try
@@ -678,6 +649,7 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
                 var attachedRollbackWasAmbiguous =
                     IsAttachedProviderTransactionUnavailable();
                 Exception? providerFailure = null;
+                ExecutionFailureContext? providerFailureContext = null;
                 try
                 {
                     DatabaseAccess.Rollback();
@@ -685,6 +657,7 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
                 catch (Exception exception)
                 {
                     providerFailure = exception;
+                    providerFailureContext = ExecutionFailureContexts.GetCurrent(exception);
                 }
 
                 var commitOutcomeUnknown =
@@ -700,6 +673,8 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
                     : attachedRollbackWasAmbiguous || !rolledBack
                         ? MutableInvalidationReason.RollbackOutcomeUnknown
                         : MutableInvalidationReason.RolledBack;
+                UpdateAsyncRecovery(outcome == MutableTransactionOutcome.RolledBack
+                    ? ExecutionCompletion.RolledBack : ExecutionCompletion.Unknown, ExecutionRecoveryActions.Dispose);
                 if (outcome != MutableTransactionOutcome.RolledBack &&
                     providerFailure is null)
                 {
@@ -709,6 +684,7 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
                         rolledBack);
                 }
 
+                using var finalizationDiagnostics = ExecutionFailureScope.Begin();
                 var cleanupFailures = attachedRollbackWasAmbiguous
                     ? FinalizeUncertainCompletionState(
                         outcome,
@@ -724,7 +700,10 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
                     invalidationReason,
                     providerFailure,
                     cleanupFailures,
-                    observerFailure);
+                    observerFailure,
+                    operation,
+                    providerFailureContext,
+                    telemetry);
             }
             finally
             {
@@ -734,20 +713,27 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
         }
         finally
         {
-            EndExclusiveOperation();
+            operation.Dispose();
         }
-    }
-
-    private T? GetModelFromCache<T>(Mutable<T> model) where T : class, IImmutableInstance
-    {
-        var metadata = model.Metadata();
-        var keys = model.PrimaryKeys();
-
-        return (T?)Provider.GetTableCache(metadata.Table).GetRow(keys, this);
     }
 
     private void RegisterTouchedMutable(IMutableLifecycle mutable) =>
         touchedMutables.Add(mutable);
+
+    private void FinalizeCommittedState()
+    {
+        ExecutionGate.CloseRollbackAdmission();
+        try
+        {
+            Provider.State.ApplyChanges(successfulChanges);
+            Provider.State.RemoveTransactionFromCache(this);
+            PromoteTouchedMutablesAfterCommit();
+        }
+        catch (Exception finalizationFailure)
+        {
+            ThrowCommittedStateFinalizationFailure(finalizationFailure);
+        }
+    }
 
     private void PromoteTouchedMutablesAfterCommit()
     {
@@ -766,6 +752,9 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
 
     private void ThrowCommittedStateFinalizationFailure(Exception finalizationFailure)
     {
+        var failures = new ExecutionFailures();
+        failures.AddObserved(CaptureLocalCompletionFailure(finalizationFailure, ExecutionFailureStage.Finalization),
+            ExecutionFailureStage.Finalization, ExecutionFailureCause.LocalFinalizationError, ExecutionOperationKind.Commit);
         MutableOwnership.MarkCommittedStateFinalizationFailed();
         foreach (var touchedMutable in touchedMutables)
         {
@@ -775,42 +764,34 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
 
         touchedMutables.Clear();
 
-        var cleanupFailures = new List<Exception>();
-        CollectCleanupFailures(
+        var cleanupFailures = new List<ObservedExecutionFailure>();
+        CollectCacheRecoveryFailures(
             cleanupFailures,
-            () => Provider.State.Cache.RemoveTransactionBestEffort(this));
-        CollectCleanupFailures(
+            observe => Provider.State.Cache.RemoveTransactionBestEffort(this, observe));
+        CollectCacheRecoveryFailures(
             cleanupFailures,
             Provider.State.Cache.ClearForRecovery);
-        CollectCleanupFailures(
+        CollectCacheRecoveryFailures(
             cleanupFailures,
             Provider.State.Cache.DiscardRecoveryNotifications);
 
-        throw new TransactionCommitFinalizationException(
+        foreach (var cleanup in cleanupFailures)
+            failures.AddObserved(cleanup, ExecutionFailureStage.CacheRecovery, ExecutionFailureCause.LocalFinalizationError, ExecutionOperationKind.Commit);
+        var exception = new TransactionCommitFinalizationException(
             TransactionID,
             finalizationFailure,
-            cleanupFailures);
+            cleanupFailures.Select(item => item.Exception).ToArray());
+        ExecutionFailureContexts.Attach(exception, failures.Snapshot(new(), ExecutionCompletion.Committed,
+            ExecutionRecoveryActions.Dispose, TransactionID, ExecutionOperationKind.Commit, ExecutionGate.ProviderInstanceId));
+        throw exception;
     }
 
-    private static void CollectCleanupFailures(
-        List<Exception> failures,
-        Func<IReadOnlyList<Exception>> cleanup)
-    {
-        try
-        {
-            failures.AddRange(cleanup());
-        }
-        catch (Exception cleanupFailure)
-        {
-            failures.Add(cleanupFailure);
-        }
-    }
-
-    private IReadOnlyList<Exception> FinalizeUncertainCompletionState(
+    private IReadOnlyList<ObservedExecutionFailure> FinalizeUncertainCompletionState(
         MutableTransactionOutcome outcome,
         MutableInvalidationReason invalidationReason)
     {
-        var recoveryFailures = new List<Exception>();
+        ExecutionGate.CloseRollbackAdmission();
+        var recoveryFailures = new List<ObservedExecutionFailure>();
 
         try
         {
@@ -818,7 +799,7 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
         }
         catch (Exception exception)
         {
-            recoveryFailures.Add(exception);
+            recoveryFailures.Add(CaptureLocalCompletionFailure(exception, ExecutionFailureStage.Finalization));
         }
 
         foreach (var touchedMutable in touchedMutables)
@@ -829,28 +810,29 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
             }
             catch (Exception exception)
             {
-                recoveryFailures.Add(exception);
+                recoveryFailures.Add(CaptureLocalCompletionFailure(exception, ExecutionFailureStage.Finalization));
             }
         }
 
         touchedMutables.Clear();
-        CollectCleanupFailures(
+        CollectCacheRecoveryFailures(
             recoveryFailures,
-            () => Provider.State.Cache.RemoveTransactionBestEffort(this));
-        CollectCleanupFailures(
+            observe => Provider.State.Cache.RemoveTransactionBestEffort(this, observe));
+        CollectCacheRecoveryFailures(
             recoveryFailures,
             Provider.State.Cache.ClearForRecovery);
-        CollectCleanupFailures(
+        CollectCacheRecoveryFailures(
             recoveryFailures,
             Provider.State.Cache.DiscardRecoveryNotifications);
         return recoveryFailures;
     }
 
-    private IReadOnlyList<Exception> FinalizeUncommittedState(
+    private IReadOnlyList<ObservedExecutionFailure> FinalizeUncommittedState(
         MutableTransactionOutcome outcome,
         MutableInvalidationReason invalidationReason)
     {
-        var cleanupFailures = new List<Exception>();
+        ExecutionGate.CloseRollbackAdmission();
+        var cleanupFailures = new List<ObservedExecutionFailure>();
 
         try
         {
@@ -858,7 +840,7 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
         }
         catch (Exception exception)
         {
-            cleanupFailures.Add(exception);
+            cleanupFailures.Add(CaptureLocalCompletionFailure(exception, ExecutionFailureStage.Finalization));
         }
 
         foreach (var touchedMutable in touchedMutables)
@@ -869,14 +851,14 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
             }
             catch (Exception exception)
             {
-                cleanupFailures.Add(exception);
+                cleanupFailures.Add(CaptureLocalCompletionFailure(exception, ExecutionFailureStage.Finalization));
             }
         }
 
         touchedMutables.Clear();
-        CollectCleanupFailures(
+        CollectCacheRecoveryFailures(
             cleanupFailures,
-            () => Provider.State.Cache.RemoveTransactionBestEffort(this));
+            observe => Provider.State.Cache.RemoveTransactionBestEffort(this, observe));
         return cleanupFailures;
     }
 
@@ -939,7 +921,7 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
             failure,
             operation,
             MutableInvalidationReason.ExternalCompletionUnknown,
-            recoveryFailures);
+            recoveryFailures.Select(item => item.Exception).ToArray());
         throw failure;
     }
 
@@ -976,8 +958,9 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
         }
     }
 
-    private Exception? CaptureDeferredRolledBackStatusFailure()
+    private ObservedExecutionFailure? CaptureDeferredRolledBackStatusFailure()
     {
+        using var notification = ExecutionFailureScope.Begin();
         try
         {
             PublishDeferredRolledBackStatus();
@@ -985,7 +968,7 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
         }
         catch (Exception exception)
         {
-            return exception;
+            return ObservedExecutionFailure.Capture(exception);
         }
     }
 
@@ -993,8 +976,11 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
         string operation,
         MutableInvalidationReason? invalidationReason,
         Exception? providerFailure,
-        IReadOnlyList<Exception> cleanupFailures,
-        Exception? observerFailure)
+        IReadOnlyList<ObservedExecutionFailure> cleanupFailures,
+        ObservedExecutionFailure? observerFailure,
+        TransactionOperationGate.Lease lease,
+        ExecutionFailureContext? providerFailureContext,
+        DatabaseTransaction.SynchronousTelemetryScope telemetry)
     {
         Exception? primaryFailure = providerFailure;
         var secondaryFailures = new List<Exception>();
@@ -1002,28 +988,45 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
         foreach (var cleanupFailure in cleanupFailures)
         {
             if (primaryFailure is null)
-                primaryFailure = cleanupFailure;
+                primaryFailure = cleanupFailure.Exception;
             else
-                secondaryFailures.Add(cleanupFailure);
+                secondaryFailures.Add(cleanupFailure.Exception);
         }
 
-        if (observerFailure is not null)
+        if (observerFailure is { } observedNotification)
         {
             if (primaryFailure is null)
-                primaryFailure = observerFailure;
+                primaryFailure = observedNotification.Exception;
             else
-                secondaryFailures.Add(observerFailure);
+                secondaryFailures.Add(observedNotification.Exception);
         }
 
-        if (primaryFailure is null)
-            return;
-
-        AddManagedCompletionFailureContext(
-            primaryFailure,
-            operation,
-            invalidationReason,
-            secondaryFailures);
-        ExceptionDispatchInfo.Capture(primaryFailure).Throw();
+        var kind = operation == "Rollback" ? ExecutionOperationKind.Rollback : ExecutionOperationKind.Dispose;
+        var failures = new ExecutionFailures();
+        if (providerFailure is not null)
+            failures.AddObserved(new(providerFailure, providerFailureContext),
+                kind == ExecutionOperationKind.Rollback ? ExecutionFailureStage.Recovery : ExecutionFailureStage.Cleanup,
+                fallbackOperation: kind);
+        foreach (var cleanupFailure in cleanupFailures)
+            failures.AddObserved(cleanupFailure, ExecutionFailureStage.Finalization, ExecutionFailureCause.LocalFinalizationError, kind);
+        if (observerFailure is { } notificationFailure)
+            failures.AddObserved(notificationFailure, ExecutionFailureStage.Notification, ExecutionFailureCause.LocalFinalizationError, kind);
+        var completion = ExecutionRecoveryPolicy.PreserveCompletion(AsyncFailureContext?.Completion ?? ExecutionCompletion.NotAttempted,
+            DatabaseAccess.SynchronousCompletion != ExecutionCompletion.NotAttempted
+            ? DatabaseAccess.SynchronousCompletion : MutableOwnership.Outcome switch
+            {
+                MutableTransactionOutcome.Committed or MutableTransactionOutcome.CommittedStateFinalizationFailed => ExecutionCompletion.Committed,
+                MutableTransactionOutcome.RolledBack => ExecutionCompletion.RolledBack,
+                MutableTransactionOutcome.CommitOutcomeUnknown or MutableTransactionOutcome.RollbackOutcomeUnknown or MutableTransactionOutcome.ExternalCompletionUnknown => ExecutionCompletion.Unknown,
+                _ => ExecutionCompletion.NotAttempted
+            });
+        telemetry.Complete(failures, completion, kind);
+        UpdateAsyncRecovery(completion, kind == ExecutionOperationKind.Dispose ? ExecutionRecoveryActions.None : ExecutionRecoveryActions.Dispose);
+        if (failures.Primary is null) return;
+        AddManagedCompletionFailureContext(failures.Primary, operation, invalidationReason, secondaryFailures);
+        PublishSynchronousCompletionFailure(failures, lease, kind, completion,
+            kind == ExecutionOperationKind.Dispose ? ExecutionRecoveryActions.None : ExecutionRecoveryActions.Dispose);
+        failures.ThrowIfAny();
     }
 
     private void AddManagedCompletionFailureContext(
@@ -1060,6 +1063,8 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
         object? sender,
         DatabaseTransactionStatusChangeEventArgs args)
     {
+        if (args.Status is DatabaseTransactionStatus.Committed or DatabaseTransactionStatus.RolledBack)
+            ExecutionGate.CloseRollbackAdmission();
         if (args.Status == DatabaseTransactionStatus.Committed &&
             Volatile.Read(ref managedCommitFinalizationState) != 0)
         {
@@ -1103,22 +1108,20 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
                 DatabaseTransactionStatus.RolledBack));
     }
 
-    internal void EnsureMutationNotPoisoned(TransactionChangeType operation)
+    internal void EnsureMutationNotPoisoned(TransactionChangeType operation, ExecutionOperationKind? operationKind = null)
     {
-        ThrowIfOperationInProgress($"execute {operation.ToString().ToLowerInvariant()}");
-        ThrowIfExternalCompletionUnknown(
-            $"execute {operation.ToString().ToLowerInvariant()}");
-        ThrowIfCommitOutcomeUnknown(
-            $"execute {operation.ToString().ToLowerInvariant()}",
-            allowRollback: false);
-        ThrowIfRollbackAttemptFailed($"execute {operation.ToString().ToLowerInvariant()}");
-        ThrowIfPoisoned($"execute {operation.ToString().ToLowerInvariant()}");
+        var operationDescription = MutationOperationDescription(operation);
+        ThrowIfOperationInProgress(operationDescription, operationKind ?? MutationOperationKind(operation));
+        ThrowIfExternalCompletionUnknown(operationDescription);
+        ThrowIfCommitOutcomeUnknown(operationDescription, allowRollback: false);
+        ThrowIfRollbackAttemptFailed(operationDescription);
+        ThrowIfPoisoned(operationDescription);
+        EnsureAsyncRecoveryAllowed(operationDescription, ExecutionRecoveryActions.Continue);
     }
 
     internal void EnsureMutationCommitOutcomeKnown(TransactionChangeType operation)
     {
-        var operationDescription =
-            $"execute {operation.ToString().ToLowerInvariant()}";
+        var operationDescription = MutationOperationDescription(operation);
         EnsureAttachedTransactionNotCompletedExternally(operationDescription);
         ThrowIfExternalCompletionUnknown(operationDescription);
         ThrowIfCommitOutcomeUnknown(
@@ -1126,7 +1129,18 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
             allowRollback: false);
     }
 
-    internal void EnsureCanRead(string operation)
+    // Successful preflight also visits these guards. Known operation labels must
+    // not allocate merely to supply messages for branches that do not throw.
+    private static string MutationOperationDescription(TransactionChangeType operation) => operation switch
+    {
+        TransactionChangeType.Insert => "execute insert",
+        TransactionChangeType.Update => "execute update",
+        TransactionChangeType.Delete => "execute delete",
+        _ => $"execute {operation.ToString().ToLowerInvariant()}"
+    };
+
+    internal void EnsureCanRead(string operation, TransactionOperationGate.Step? owner = null,
+        ExecutionOperationKind operationKind = ExecutionOperationKind.Unknown)
     {
         if (IsDisposed)
             throw new ObjectDisposedException(nameof(Transaction));
@@ -1149,10 +1163,13 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
 
         ThrowIfRollbackAttemptFailed(operation);
 
-        if (Volatile.Read(ref internalReadThreadId) != Environment.CurrentManagedThreadId)
-            ThrowIfOperationInProgress(operation);
+        if (owner is null)
+            ThrowIfOperationInProgress(operation, operationKind);
+        else
+            ExecutionGate.ValidateStep(owner);
 
         ThrowIfPoisoned(operation);
+        EnsureAsyncRecoveryAllowed(operation, ExecutionRecoveryActions.Continue);
     }
 
     internal void EnsureTerminalReadSourceFallbackAllowed(string operation)
@@ -1160,6 +1177,9 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
         EnsureAttachedTransactionNotCompletedExternally(operation);
         ThrowIfExternalCompletionUnknown(operation);
         ThrowIfCommitOutcomeUnknown(operation, allowRollback: false);
+        var asyncContext = AsyncFailureContext;
+        if (asyncContext is not null && asyncContext.Completion is not (ExecutionCompletion.Committed or ExecutionCompletion.RolledBack))
+            EnsureAsyncRecoveryAllowed(operation, ExecutionRecoveryActions.Continue);
 
         if (MutableOwnership.Outcome is
             MutableTransactionOutcome.RollbackOutcomeUnknown or
@@ -1218,39 +1238,31 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
 
         if (rejectPoisoned)
         {
+            ExecutionGate.ThrowIfRollbackRequested();
             ThrowIfPoisoned(operation);
         }
+        EnsureAsyncRecoveryAllowed(operation, rejectPoisoned ? ExecutionRecoveryActions.Continue : ExecutionRecoveryActions.Rollback);
     }
 
-    private void BeginExclusiveOperation(string operation)
+    private TransactionOperationGate.Lease BeginExclusiveOperation(string operation, bool completion = false,
+        ExecutionOperationKind operationKind = ExecutionOperationKind.Unknown)
     {
         if (IsDisposed)
             throw new ObjectDisposedException(nameof(Transaction));
 
-        if (Interlocked.CompareExchange(ref exclusiveOperationState, 1, 0) != 0)
-        {
-            throw new InvalidOperationException(
-                $"Cannot {operation} through transaction {TransactionID} while another managed transaction operation is being finalized.");
-        }
+        var lease = ExecutionGate.Enter(operation, completion, operationKind);
 
         if (IsDisposed)
         {
-            EndExclusiveOperation();
+            lease.Dispose();
             throw new ObjectDisposedException(nameof(Transaction));
         }
+
+        return lease;
     }
 
-    private void EndExclusiveOperation() =>
-        Volatile.Write(ref exclusiveOperationState, 0);
-
-    private void ThrowIfOperationInProgress(string operation)
-    {
-        if (Volatile.Read(ref exclusiveOperationState) == 0)
-            return;
-
-        throw new InvalidOperationException(
-            $"Cannot {operation} through transaction {TransactionID} while another managed transaction operation is being finalized.");
-    }
+    private void ThrowIfOperationInProgress(string operation, ExecutionOperationKind operationKind = ExecutionOperationKind.Unknown) =>
+        ExecutionGate.ThrowIfBusy(operation, operationKind);
 
     private void ThrowIfRollbackAttemptFailed(string operation)
     {
@@ -1301,19 +1313,6 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
             "DataLinq cannot infer whether it committed or rolled back. Only Dispose() remains legal; materialize fresh committed rows before retrying through a new transaction.");
     }
 
-    private void BeginInternalRead()
-    {
-        var threadId = Environment.CurrentManagedThreadId;
-        if (Interlocked.CompareExchange(ref internalReadThreadId, threadId, 0) != 0)
-        {
-            throw new InvalidOperationException(
-                $"Transaction {TransactionID} cannot start a second authoritative-row read while finalizing a mutation.");
-        }
-    }
-
-    private void EndInternalRead() =>
-        Volatile.Write(ref internalReadThreadId, 0);
-
     private void ThrowIfPoisoned(string operation)
     {
         var transactionFailure = Failure;
@@ -1338,16 +1337,25 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
     /// <summary>
     /// Disposes of the transaction.
     /// </summary>
-    public void Dispose()
-    {
-        if (IsDisposed)
-            return;
+    public void Dispose() => DisposeCore();
 
-        BeginExclusiveOperation("dispose");
+    private void DisposeCore(TransactionOperationGate.Lease? helperOwner = null)
+    {
+        using var diagnostics = ExecutionFailureScope.Begin();
+        if (IsDisposed)
+        {
+            if (helperOwner is null) ExecutionGate.ThrowIfActive("dispose", ExecutionOperationKind.Dispose);
+            return;
+        }
+
+        var operation = helperOwner ?? BeginExclusiveOperation("dispose", completion: true, operationKind: ExecutionOperationKind.Dispose);
         try
         {
             if (Interlocked.Exchange(ref disposeState, 1) != 0)
                 return;
+            ExecutionGate.CloseRollbackAdmission();
+            using var completionStep = ExecutionGate.EnterStep(operation);
+            using var telemetry = DatabaseAccess.DeferSynchronousTransactionTelemetry(completionStep);
 
             var ownershipOutcome = MutableOwnership.Outcome;
             var commitOutcomeUnknown =
@@ -1375,6 +1383,7 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
             try
             {
                 Exception? providerFailure = null;
+                ExecutionFailureContext? providerFailureContext = null;
                 try
                 {
                     DatabaseAccess.Dispose();
@@ -1382,12 +1391,14 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
                 catch (Exception exception)
                 {
                     providerFailure = exception;
+                    providerFailureContext = ExecutionFailureContexts.GetCurrent(exception);
                 }
 
                 if (externalCompletionDetected && providerFailure is null)
                     providerFailure = CreateExternalCompletionFailure("dispose");
 
-                IReadOnlyList<Exception> cleanupFailures;
+                using var finalizationDiagnostics = ExecutionFailureScope.Begin();
+                IReadOnlyList<ObservedExecutionFailure> cleanupFailures;
                 MutableInvalidationReason? invalidationReason =
                     MutableOwnership.InvalidationReason;
                 if (finalizeOpenTransaction)
@@ -1412,10 +1423,10 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
                 }
                 else
                 {
-                    var failures = new List<Exception>();
-                    CollectCleanupFailures(
+                    var failures = new List<ObservedExecutionFailure>();
+                    CollectCacheRecoveryFailures(
                         failures,
-                        () => Provider.State.Cache.RemoveTransactionBestEffort(this));
+                        observe => Provider.State.Cache.RemoveTransactionBestEffort(this, observe));
                     cleanupFailures = failures;
                 }
 
@@ -1428,7 +1439,10 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
                     invalidationReason,
                     providerFailure,
                     cleanupFailures,
-                    observerFailure);
+                    observerFailure,
+                    operation,
+                    providerFailureContext,
+                    telemetry);
             }
             finally
             {
@@ -1438,7 +1452,9 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
         }
         finally
         {
-            EndExclusiveOperation();
+            if (IsDisposed)
+                UpdateAsyncRecovery(AsyncFailureContext?.Completion ?? ExecutionCompletion.NotAttempted, ExecutionRecoveryActions.None);
+            if (helperOwner is null) operation.Dispose();
         }
     }
 
@@ -1497,7 +1513,7 @@ public class Transaction : DataSourceAccess, IDisposable, IEquatable<Transaction
 /// Represents a database transaction.
 /// </summary>
 /// <typeparam name="T">The type of the database model.</typeparam>
-public class Transaction<T> : Transaction, IDataSourceAccess<T>
+public partial class Transaction<T> : Transaction, IDataSourceAccess<T>, IDataLinqUnitOfWork<T>
     where T : class, IDatabaseModel<T>
 {
     /// <summary>
@@ -1540,7 +1556,7 @@ public class Transaction<T> : Transaction, IDataSourceAccess<T>
     /// <returns>The schema.</returns>
     public T Query()
     {
-        EnsureCanRead("access the transaction query root");
+        EnsureCanRead("access the transaction query root", operationKind: ExecutionOperationKind.Query);
         return Database;
     }
 
@@ -1552,12 +1568,18 @@ public class Transaction<T> : Transaction, IDataSourceAccess<T>
     /// <returns>The model if found; otherwise, <c>null</c>.</returns>
     public M? Get<M>(DataLinqKey key) where M : IImmutableInstance
     {
-        EnsureCanRead("read a model by primary key");
+        EnsureCanRead("read a model by primary key", operationKind: ExecutionOperationKind.KeyLookup);
         if (!Provider.Metadata.TryGetTableModel(typeof(M), out var tableModel))
             throw new Exception($"Found no TableDefinition for model '{typeof(M)}'");
 
         return (M?)Provider.GetTableCache(tableModel.Table).GetRow(key, this);
     }
+
+    /// <summary>Looks up a model by canonical provider key within this transaction.</summary>
+    /// <returns>The row, or null when absent.</returns>
+    public ValueTask<M?> GetAsync<M>(DataLinqKey key, CancellationToken cancellationToken = default)
+        where M : IImmutableInstance =>
+        new(AsyncModelLookup.GetByProviderKeyAsyncCore<M>(key, this, cancellationToken));
 
     /// <summary>
     /// Retrieves a model from the database using the specified provider key.
@@ -1570,7 +1592,7 @@ public class Transaction<T> : Transaction, IDataSourceAccess<T>
         where M : IImmutableInstance
         where TKey : notnull
     {
-        EnsureCanRead("read a model by provider key");
+        EnsureCanRead("read a model by provider key", operationKind: ExecutionOperationKind.KeyLookup);
         return IImmutable<M>.GetByProviderKey(key, this);
     }
 
@@ -1581,7 +1603,7 @@ public class Transaction<T> : Transaction, IDataSourceAccess<T>
     /// <returns>The SQL query.</returns>
     public SqlQuery From(string tableName)
     {
-        EnsureCanRead("create a transaction query");
+        EnsureCanRead("create a transaction query", operationKind: ExecutionOperationKind.Query);
         var table = Provider.Metadata.GetTableModel(tableName).Table;
 
         return new SqlQuery(table, this);
@@ -1594,7 +1616,7 @@ public class Transaction<T> : Transaction, IDataSourceAccess<T>
     /// <returns>The SQL query.</returns>
     public SqlQuery From(TableDefinition table)
     {
-        EnsureCanRead("create a transaction query");
+        EnsureCanRead("create a transaction query", operationKind: ExecutionOperationKind.Query);
         return new SqlQuery(table, this);
     }
 
@@ -1605,7 +1627,7 @@ public class Transaction<T> : Transaction, IDataSourceAccess<T>
     /// <returns>The SQL query.</returns>
     public SqlQuery<V> From<V>() where V : IModel
     {
-        EnsureCanRead("create a transaction query");
+        EnsureCanRead("create a transaction query", operationKind: ExecutionOperationKind.Query);
         return new SqlQuery<V>(this);
     }
 }

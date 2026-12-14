@@ -18,7 +18,7 @@ namespace DataLinq;
 /// The main interface for working with the database.
 /// </summary>
 /// <typeparam name="T">The type of the database model.</typeparam>
-public abstract class Database<T> : IDisposable, IDataSourceAccess<T>
+public abstract partial class Database<T> : IDisposable, IDataSourceAccess<T>
     where T : class, IDatabaseModel<T>
 {
     /// <summary>
@@ -309,6 +309,7 @@ public abstract class Database<T> : IDisposable, IDataSourceAccess<T>
     /// </summary>
     public void Dispose()
     {
-        Provider.Dispose();
+        if (System.Threading.Volatile.Read(ref containerDisposal) is { } owned) owned.Dispose();
+        else Provider.Dispose();
     }
 }

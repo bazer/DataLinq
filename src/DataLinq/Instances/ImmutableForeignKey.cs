@@ -1,8 +1,9 @@
-﻿using System.Linq;
+using System.Linq;
 using System.Threading;
 using System;
 using DataLinq.Cache;
 using DataLinq.Diagnostics;
+using DataLinq.Execution;
 using DataLinq.Interfaces;
 using DataLinq.Metadata;
 using DataLinq.Mutation;
@@ -22,7 +23,7 @@ public class ImmutableForeignKey<T>(DataLinqKey foreignKey, IDataSourceAccess da
     public static implicit operator T?(ImmutableForeignKey<T> foreignKey) => foreignKey.Value;
 }
 
-public class ImmutableForeignKey<T, TKey>(TKey foreignKey, IDataSourceAccess dataSource, RelationProperty property) : IImmutableForeignKey<T>
+public partial class ImmutableForeignKey<T, TKey>(TKey foreignKey, IDataSourceAccess dataSource, RelationProperty property) : IAsyncImmutableForeignKey<T>
     where T : IImmutableInstance
     where TKey : notnull
 {
@@ -45,6 +46,7 @@ public class ImmutableForeignKey<T, TKey>(TKey foreignKey, IDataSourceAccess dat
 
     private ValueHolder? valueHolder;
     private object clearGeneration = new();
+    private readonly SemaphoreSlim loadSlot = new(1, 1);
 
 #if NET9_0_OR_GREATER
     protected readonly Lock loadLock = new();
@@ -79,16 +81,41 @@ public class ImmutableForeignKey<T, TKey>(TKey foreignKey, IDataSourceAccess dat
     protected T? GetInstance()
     {
         var source = GetDataSource();
-        var localHolder = Volatile.Read(ref valueHolder);
-        if (localHolder is not null && ReferenceEquals(localHolder.Source, source))
+        using var read = DataSourceAccess.BeginRead(source, "load a relation reference");
+        try
         {
-            GetTableCache(source).MetricsHandle.RecordRelationReferenceCacheHit();
-            return localHolder.Value;
+            var localHolder = Volatile.Read(ref valueHolder);
+            if (localHolder is not null && ReferenceEquals(localHolder.Source, source))
+            {
+                GetTableCache(source).MetricsHandle.RecordRelationReferenceCacheHit();
+                return localHolder.Value;
+            }
+
+            if (ProviderKeyComponents.HasNullReferenceComponent(foreignKey))
+                return default;
+
+            loadSlot.Wait();
+            try
+            {
+                localHolder = Volatile.Read(ref valueHolder);
+                if (localHolder is not null && ReferenceEquals(localHolder.Source, source))
+                {
+                    GetTableCache(source).MetricsHandle.RecordRelationReferenceCacheHit();
+                    return localHolder.Value;
+                }
+                return LoadAndPublish(source, read?.Step);
+            }
+            finally { loadSlot.Release(); }
         }
+        catch (Exception failure)
+        {
+            read?.ReportFailure(failure);
+            throw;
+        }
+    }
 
-        if (ProviderKeyComponents.IsNull(foreignKey))
-            return default;
-
+    private T? LoadAndPublish(IDataSourceAccess source, TransactionOperationGate.Step? owner)
+    {
         object generation;
         lock (loadLock)
             generation = clearGeneration;
@@ -97,18 +124,25 @@ public class ImmutableForeignKey<T, TKey>(TKey foreignKey, IDataSourceAccess dat
         // Neither the query nor model constructors run under the relation gate.
         var tableCache = GetTableCache(source);
         var readGeneration = tableCache.CaptureReadGeneration();
-        var instance = LoadInstance(tableCache, source);
+        var relationKey = GetRelationCacheKey(tableCache);
+        var instance = LoadInstance(tableCache, source, owner);
+        return PublishInstance(source, tableCache, instance, generation, readGeneration, relationKey);
+    }
+
+    private T? PublishInstance(IDataSourceAccess source, TableCache tableCache,
+        T? instance, object generation, RowReadGeneration readGeneration, RelationCacheKey? relationKey)
+    {
         var created = new ValueHolder(this, source, instance);
         tableCache.SubscribeToChanges(
             created,
             source as Transaction,
-            GetRelationCacheKey(tableCache),
+            relationKey,
             instance is null ? [] : [instance.PrimaryKeys()]);
         tableCache.MetricsHandle.RecordRelationReferenceLoad();
 
         lock (loadLock)
         {
-            localHolder = valueHolder;
+            var localHolder = valueHolder;
             if (localHolder is not null && ReferenceEquals(localHolder.Source, source))
                 return localHolder.Value;
 
@@ -122,20 +156,20 @@ public class ImmutableForeignKey<T, TKey>(TKey foreignKey, IDataSourceAccess dat
         return instance;
     }
 
-    private T? LoadInstance(TableCache tableCache, IDataSourceAccess source)
+    private T? LoadInstance(TableCache tableCache, IDataSourceAccess source, TransactionOperationGate.Step? owner)
     {
         var otherSide = property.RelationPart.GetOtherSide();
         if (tableCache.Table.PrimaryKeyColumns.SequenceEqual(otherSide.ColumnIndex.Columns))
-            return (T?)tableCache.GetRow(foreignKey, source);
+            return (T?)tableCache.GetRow(foreignKey, source, owner);
 
         return (T?)tableCache
-            .GetRows(foreignKey, property, source)
+            .GetRows(foreignKey, property, source, owner)
             .SingleOrDefault();
     }
 
     private RelationCacheKey? GetRelationCacheKey(TableCache tableCache)
     {
-        if (ProviderKeyComponents.IsNull(foreignKey))
+        if (ProviderKeyComponents.HasNullReferenceComponent(foreignKey))
             return null;
 
         var index = property.RelationPart.GetOtherSide().ColumnIndex;

@@ -3,20 +3,52 @@ using System.Collections.Generic;
 using System.Data;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using DataLinq.Cache;
 using DataLinq.Exceptions;
+using DataLinq.Execution;
 using DataLinq.Instances;
 using DataLinq.Interfaces;
 using DataLinq.Logging;
 using DataLinq.Metadata;
 using DataLinq.Mutation;
 using DataLinq.Query;
+using DataLinq.Tests.Unit.Fixtures;
 
 namespace DataLinq.Tests.Unit.Core;
 
-public sealed class TransactionMutationFailureTests
+public sealed partial class TransactionMutationFailureTests
 {
+    [Test]
+    public async Task AuthoritativeHydration_DoesNotGrantPublicReadPermissionToProviderCallbacks()
+    {
+        using var fixture = new ScriptedFixture();
+        using var transaction = fixture.Database.Transaction();
+        var mutable = fixture.CreateExistingMutable(401, "before");
+        mutable["Value"] = "after";
+        var callbackRan = false;
+        var publicReadAccepted = false;
+        fixture.Scenario.CommandCreated = () =>
+        {
+            if (fixture.Scenario.CommandCreations != 2)
+                return;
+            callbackRan = true;
+            try
+            {
+                _ = transaction.Query();
+                publicReadAccepted = true;
+            }
+            catch (InvalidOperationException) { }
+        };
+
+        // The statement-only fixture returns no authoritative row. The callback runs
+        // during hydration command construction, while the mutation still owns execution.
+        _ = Capture<ModelLoadFailureException>(() => transaction.Update(mutable));
+        await Assert.That(callbackRan).IsTrue();
+        await Assert.That(publicReadAccepted).IsFalse();
+    }
+
     [Test]
     public async Task LongTransactionDisposesEachOwnedMutationCommandImmediately()
     {
@@ -690,7 +722,7 @@ public sealed class TransactionMutationFailureTests
         {
             await Assert.That(failure).IsTypeOf<InvalidOperationException>();
             await Assert.That(failure.Message).Contains(
-                "another managed transaction operation is being finalized");
+                "'execute a mutation' is active");
         }
 
         await Assert.That(transaction.IsPoisoned).IsFalse();
@@ -1289,7 +1321,7 @@ public sealed class TransactionMutationFailureTests
         await Assert.That(notification.Snapshot.MutableLifecycle.TransactionOwner)
             .IsSameReferenceAs(transaction.MutableOwnership);
         await Assert.That(notification.Snapshot.FallbackFailure.Message)
-            .Contains("while another managed transaction operation is being finalized");
+            .Contains("while 'commit' is active");
         await Assert.That(transactionBound.GetReadSource())
             .IsSameReferenceAs(fixture.Provider.ReadOnlyAccess);
     }
@@ -1447,10 +1479,10 @@ public sealed class TransactionMutationFailureTests
 
     private sealed class ScriptedFixture : IDisposable
     {
-        internal ScriptedFixture()
+        internal ScriptedFixture(bool captureSql = false)
         {
             Scenario = new ScriptedMutationScenario();
-            Provider = new ScriptedMutationProvider(Scenario);
+            Provider = captureSql ? new CapturedReadProvider(Scenario) : new ScriptedMutationProvider(Scenario);
             Database = new ScriptedDatabase(Provider);
             RowTable = Provider.Metadata.GetTableModel(typeof(TransactionMutationGuardRow)).Table;
             BinaryTable = Provider.Metadata.GetTableModel(typeof(TransactionMutationGuardBinaryRow)).Table;
@@ -1461,7 +1493,7 @@ public sealed class TransactionMutationFailureTests
         }
 
         internal ScriptedMutationScenario Scenario { get; }
-        internal ScriptedMutationProvider Provider { get; }
+        internal ScriptedMutationProvider<TransactionMutationGuardDb> Provider { get; }
         internal ScriptedDatabase Database { get; }
         internal TableDefinition RowTable { get; }
         internal TableDefinition BinaryTable { get; }
@@ -1531,7 +1563,7 @@ public sealed class TransactionMutationFailureTests
         public void Dispose() => Database.Dispose();
     }
 
-    private sealed class ScriptedDatabase(ScriptedMutationProvider provider)
+    private sealed class ScriptedDatabase(ScriptedMutationProvider<TransactionMutationGuardDb> provider)
         : Database<TransactionMutationGuardDb>(provider);
 
     private readonly record struct ScriptedCounts(
@@ -1549,7 +1581,19 @@ public sealed class TransactionMutationFailureTests
 
         internal Exception? CommandFailure { get; set; }
         internal Action? CommandCreated { get; set; }
+        internal Action? CommandDisposed { get; set; }
+        internal Func<IDataLinqDataReader>? ReaderFactory { get; set; }
         internal object? ScalarResult { get; set; } = 1L;
+        internal Action? ScalarExecuting { get; set; }
+        internal Action<object>? SyncPublicDispatch { get; set; }
+        internal Action<object, TransactionOperationGate.Step>? SyncOwnedDispatch { get; set; }
+        internal ISyncRawCommandFactory? SyncCommands { get; set; }
+        internal ControlledCompletionProvider? AsyncCompletion { get; set; }
+        internal IAsyncSqlReaderFactory? AsyncSqlReaders { get; set; }
+        internal IAsyncSqlScalarFactory? AsyncSqlScalars { get; set; }
+        internal IAsyncEagerCommandFactory? AsyncCommands { get; set; }
+        internal IAsyncMutationCommandFactory? AsyncMutations { get; set; }
+        internal List<TransactionType> CreatedTransactionTypes { get; } = [];
         internal int CommandCreations { get; set; }
         internal int CommandDisposals { get; set; }
         internal Exception? CommandDisposeFailure { get; set; }
@@ -1591,25 +1635,31 @@ public sealed class TransactionMutationFailureTests
                 Disposals);
     }
 
-    private sealed class ScriptedMutationProvider : DatabaseProvider<TransactionMutationGuardDb>
+    private class ScriptedMutationProvider(ScriptedMutationScenario scenario)
+        : ScriptedMutationProvider<TransactionMutationGuardDb>(scenario);
+
+    private class ScriptedMutationProvider<TModel> : DatabaseProvider<TModel>
+        where TModel : class, IDatabaseModel<TModel>
     {
         private readonly ScriptedMutationScenario scenario;
         private readonly ScriptedDatabaseAccess databaseAccess;
         private readonly ScriptedWriter writer = new();
 
-        internal ScriptedMutationProvider(ScriptedMutationScenario scenario)
+        internal ScriptedMutationProvider(ScriptedMutationScenario scenario, DatabaseType databaseType = DatabaseType.SQLite,
+            DataLinqExecutionOptions? executionOptions = null)
             : base(
                 "scripted-transaction-mutation-failure-tests",
-                DatabaseType.SQLite,
+                databaseType,
                 DataLinqLoggingConfiguration.NullConfiguration,
-                "transaction-mutation-failure-tests")
+                "transaction-mutation-failure-tests", executionOptions ?? new())
         {
             this.scenario = scenario;
-            databaseAccess = new ScriptedDatabaseAccess(this);
+            databaseAccess = new ScriptedDatabaseAccess(this, scenario);
         }
 
         public override IDatabaseProviderConstants Constants { get; } = new ScriptedProviderConstants();
         public override DatabaseAccess DatabaseAccess => databaseAccess;
+        internal override bool SupportsAsyncTransactions => scenario.AsyncCompletion is not null;
 
         public override IDbCommand ToDbCommand(IQuery query)
         {
@@ -1620,6 +1670,7 @@ public sealed class TransactionMutationFailureTests
             var command = new ScriptedDbCommand(() =>
             {
                 scenario.CommandDisposals++;
+                scenario.CommandDisposed?.Invoke();
                 if (scenario.CommandDisposeFailure is not null)
                     throw scenario.CommandDisposeFailure;
             });
@@ -1629,8 +1680,11 @@ public sealed class TransactionMutationFailureTests
 
         public override IDataLinqDataWriter GetWriter() => writer;
 
-        public override DatabaseTransaction GetNewDatabaseTransaction(TransactionType type) =>
-            new ScriptedDatabaseTransaction(this, type, scenario);
+        public override DatabaseTransaction GetNewDatabaseTransaction(TransactionType type)
+        {
+            scenario.CreatedTransactionTypes.Add(type);
+            return new ScriptedDatabaseTransaction(this, type, scenario);
+        }
 
         public override DatabaseTransaction AttachDatabaseTransaction(
             IDbTransaction dbTransaction,
@@ -1653,9 +1707,29 @@ public sealed class TransactionMutationFailureTests
         public override IDbConnection GetDbConnection() => throw new NotSupportedException();
     }
 
-    private sealed class ScriptedDatabaseAccess(IDatabaseProvider provider) : DatabaseAccess(provider)
+    private sealed partial class ScriptedDatabaseAccess(IDatabaseProvider? provider, ScriptedMutationScenario scenario) : DatabaseAccess(provider), IAsyncSqlReaderFactory, IAsyncSqlScalarFactory, IAsyncBorrowedReaderFactory, IAsyncEagerCommandFactory
     {
-        public override IDataLinqDataReader ExecuteReader(IDbCommand command) => throw new NotSupportedException();
+        private IAsyncEagerCommandFactory Eager => scenario.AsyncCommands ?? throw new NotSupportedException("Scripted async commands were not enabled.");
+        public AsyncEagerCommand BindCommand(string sql) => Eager.BindCommand(sql);
+        public AsyncEagerCommand BindCommand(IDbCommand command) => Eager.BindCommand(command);
+        public AsyncEagerScalarInvocation<T> BindScalar<T>(string sql) => Eager.BindScalar<T>(sql);
+        public AsyncEagerScalarInvocation<T> BindScalar<T>(IDbCommand command) => Eager.BindScalar<T>(command);
+        public IAsyncReaderSource BindBorrowedReader(IDbCommand command) =>
+            IAsyncBorrowedReaderFactory.Require(scenario.AsyncSqlReaders!).BindBorrowedReader(command);
+        public IAsyncSqlReaderFactory CaptureInvocation() =>
+            (scenario.AsyncSqlReaders ?? throw new NotSupportedException("Scripted async SQL reads were not enabled.")).CaptureInvocation();
+        public IAsyncReaderSource BindReader(CapturedSql sql) =>
+            (scenario.AsyncSqlReaders ?? throw new NotSupportedException("Scripted async SQL reads were not enabled.")).BindReader(sql);
+        public IAsyncScalarSource BindScalar(CapturedSql sql) =>
+            (scenario.AsyncSqlScalars ?? throw new NotSupportedException("Scripted async scalars were not enabled.")).BindScalar(sql);
+        public AsyncScalarInvocation<T> BindScalar<T>(CapturedSql sql) =>
+            (scenario.AsyncSqlScalars ?? throw new NotSupportedException("Scripted async scalars were not enabled.")).BindScalar<T>(sql);
+        public override IDataLinqDataReader ExecuteReader(IDbCommand command)
+        {
+            if (scenario.ReaderFactory is null) throw new NotSupportedException();
+            scenario.ReaderExecutions++;
+            return scenario.ReaderFactory();
+        }
         public override IDataLinqDataReader ExecuteReader(string query) => throw new NotSupportedException();
         public override object? ExecuteScalar(IDbCommand command) => throw new NotSupportedException();
         public override T ExecuteScalar<T>(IDbCommand command) => throw new NotSupportedException();
@@ -1698,9 +1772,26 @@ public sealed class TransactionMutationFailureTests
         public void Dispose() => onDispose?.Invoke();
     }
 
-    private sealed class ScriptedDatabaseTransaction : DatabaseTransaction
+    private sealed partial class ScriptedDatabaseTransaction : DatabaseTransaction, IAsyncTransactionCompletion, IAsyncSqlReaderFactory, IAsyncSqlScalarFactory, IAsyncBorrowedReaderFactory, IAsyncEagerCommandFactory
     {
+        private IAsyncEagerCommandFactory Eager => scenario.AsyncCommands ?? throw new NotSupportedException("Scripted async commands were not enabled.");
+        public AsyncEagerCommand BindCommand(string sql) => Eager.BindCommand(sql);
+        public AsyncEagerCommand BindCommand(IDbCommand command) => Eager.BindCommand(command);
+        public AsyncEagerScalarInvocation<T> BindScalar<T>(string sql) => Eager.BindScalar<T>(sql);
+        public AsyncEagerScalarInvocation<T> BindScalar<T>(IDbCommand command) => Eager.BindScalar<T>(command);
+        public IAsyncReaderSource BindBorrowedReader(IDbCommand command) =>
+            IAsyncBorrowedReaderFactory.Require(scenario.AsyncSqlReaders!).BindBorrowedReader(command);
+        public IAsyncSqlReaderFactory CaptureInvocation() =>
+            (scenario.AsyncSqlReaders ?? throw new NotSupportedException("Scripted async SQL reads were not enabled.")).CaptureInvocation();
         private readonly ScriptedMutationScenario scenario;
+
+        public IAsyncReaderSource BindReader(CapturedSql sql) =>
+            (scenario.AsyncSqlReaders ?? throw new NotSupportedException("Scripted async SQL reads were not enabled.")).BindReader(sql);
+
+        public IAsyncScalarSource BindScalar(CapturedSql sql) =>
+            (scenario.AsyncSqlScalars ?? throw new NotSupportedException("Scripted async scalars were not enabled.")).BindScalar(sql);
+        public AsyncScalarInvocation<T> BindScalar<T>(CapturedSql sql) =>
+            (scenario.AsyncSqlScalars ?? throw new NotSupportedException("Scripted async scalars were not enabled.")).BindScalar<T>(sql);
 
         internal ScriptedDatabaseTransaction(
             IDatabaseProvider provider,
@@ -1714,42 +1805,66 @@ public sealed class TransactionMutationFailureTests
 
         public override IDataLinqDataReader ExecuteReader(IDbCommand command)
         {
-            scenario.ReaderExecutions++;
-            return EmptyReader.Instance;
+            if (scenario.SyncCommands is not null) return ExecuteReaderSyncCore(command);
+            scenario.SyncPublicDispatch?.Invoke(command);
+            return ExecuteReaderNative();
         }
 
         public override IDataLinqDataReader ExecuteReader(string query)
         {
-            scenario.ReaderExecutions++;
-            return EmptyReader.Instance;
+            if (scenario.SyncCommands is not null) return ExecuteReaderSyncCore(query);
+            scenario.SyncPublicDispatch?.Invoke(query);
+            return ExecuteReaderNative();
         }
 
         public override object? ExecuteScalar(IDbCommand command)
         {
-            scenario.ScalarExecutions++;
-            return scenario.ScalarResult;
+            if (scenario.SyncCommands is not null) return ExecuteScalarSyncCore(command);
+            scenario.SyncPublicDispatch?.Invoke(command);
+            return ExecuteScalarNative();
         }
 
-        public override T ExecuteScalar<T>(IDbCommand command) =>
-            (T)Convert.ChangeType(ExecuteScalar(command)!, typeof(T));
+        public override T ExecuteScalar<T>(IDbCommand command) => scenario.SyncCommands is not null
+            ? ExecuteScalarSyncCore<T>(command) : (T)Convert.ChangeType(ExecuteScalar(command)!, typeof(T));
 
         public override object? ExecuteScalar(string query)
         {
-            scenario.ScalarExecutions++;
-            return scenario.ScalarResult;
+            if (scenario.SyncCommands is not null) return ExecuteScalarSyncCore(query);
+            scenario.SyncPublicDispatch?.Invoke(query);
+            return ExecuteScalarNative();
         }
 
-        public override T ExecuteScalar<T>(string query) =>
-            (T)Convert.ChangeType(ExecuteScalar(query)!, typeof(T));
+        public override T ExecuteScalar<T>(string query) => scenario.SyncCommands is not null
+            ? ExecuteScalarSyncCore<T>(query) : (T)Convert.ChangeType(ExecuteScalar(query)!, typeof(T));
 
-        public override int ExecuteNonQuery(IDbCommand command) =>
-            scenario.ExecuteNonQuery();
+        public override int ExecuteNonQuery(IDbCommand command)
+        {
+            if (scenario.SyncCommands is not null) return ExecuteNonQuerySyncCore(command);
+            scenario.SyncPublicDispatch?.Invoke(command);
+            return scenario.ExecuteNonQuery();
+        }
 
-        public override int ExecuteNonQuery(string query) =>
-            scenario.ExecuteNonQuery();
+        public override int ExecuteNonQuery(string query)
+        {
+            if (scenario.SyncCommands is not null) return ExecuteNonQuerySyncCore(query);
+            scenario.SyncPublicDispatch?.Invoke(query);
+            return scenario.ExecuteNonQuery();
+        }
+
+        TransactionInitializationState IAsyncTransactionCompletion.InitializationState =>
+            scenario.AsyncCompletion?.InitializationState ?? TransactionInitializationState.Ready;
+        ExecutionRecoveryActions IAsyncTransactionCompletion.Recovery => CompletionProvider.Recovery;
+        private ControlledCompletionProvider CompletionProvider => scenario.AsyncCompletion ??
+            throw new NotSupportedException("Scripted async completion was not enabled.");
+        void IAsyncTransactionCompletion.ValidateCompletion(AsyncCompletionOperation operation) => CompletionProvider.ValidateCompletion(operation);
+        Task IAsyncTransactionCompletion.CommitAsync(TransactionOperationGate.Step owner, CancellationToken token) => CompletionProvider.CommitAsync(owner, token);
+        Task IAsyncTransactionCompletion.RollbackAsync(TransactionOperationGate.Step owner, CancellationToken token) => CompletionProvider.RollbackAsync(owner, token);
+        ValueTask IAsyncTransactionCompletion.DisposeTransactionAsync(TransactionOperationGate.Step owner) => CompletionProvider.DisposeTransactionAsync(owner);
+        ValueTask IAsyncTransactionCompletion.DisposeConnectionAsync(TransactionOperationGate.Step owner) => CompletionProvider.DisposeConnectionAsync(owner);
 
         public override void Commit()
         {
+            if (SyncCompletionResourceForTest is { } resource) { CompleteSynchronousTransaction(resource, rollback: false); return; }
             scenario.Commits++;
             if (scenario.CommitFailureBeforeStatus is not null)
                 throw scenario.CommitFailureBeforeStatus;
@@ -1761,6 +1876,7 @@ public sealed class TransactionMutationFailureTests
 
         public override void Rollback()
         {
+            if (SyncCompletionResourceForTest is { } resource) { CompleteSynchronousTransaction(resource, rollback: true); return; }
             scenario.Rollbacks++;
             if (scenario.RollbackFailure is not null)
                 throw scenario.RollbackFailure;
@@ -1770,6 +1886,7 @@ public sealed class TransactionMutationFailureTests
 
         public override void Dispose()
         {
+            if (SyncCompletionResourceForTest is { } resource) { DisposeSynchronousTransaction(resource); return; }
             scenario.Disposals++;
             if (Status == DatabaseTransactionStatus.Open)
             {

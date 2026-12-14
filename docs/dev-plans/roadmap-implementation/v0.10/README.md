@@ -7,23 +7,29 @@
 
 **Target release:** 0.10.
 
-**Last reviewed:** 2026-09-16.
+**Last reviewed:** 2026-11-14 (W6 package migration, transactional seeding and DI replacement).
 
 **Prerequisite:** DataLinq 0.9.2 is published and its backend-neutral read, scalar/provider-value, UUID, Memory preview, and SQL mutable-lifecycle boundaries remain the baseline.
 
-**Execution checkpoint, 2026-09-16:** the detailed async design is accepted through AAPI-111, and the W0-P1–P6 execution plan is accepted. The first W0 tooling slice is implemented and tested; clean baseline capture and the I/O map remain outstanding. Async runtime implementation has not started. The user-selected published compatibility baseline is fixed at 0.9.2, while new development performance baselines and candidates both run on .NET 10. See the [W0 checkpoint and baseline amendment](W0%20Baseline%20and%20Evidence%20Plan.md) for evidence and remaining work.
+**Execution checkpoint, 2026-09-17:** the detailed async design and W0-P1–P6 plan remain accepted. [W0 evidence](W0%20Baseline%20Evidence.md) is captured and sealed from clean `7e36614b`: 5,855 passing full-matrix tests, all 90 strict .NET 10 benchmark rows, package/API/generated-source baselines, and the [I/O map](W0%20IO%20Execution%20Map.md). **W0-F1 remains open:** the SQLite ownership race and exact transaction error have been reproduced, and a tested correction is submitted upstream, but DataLinq's official dependency is unchanged. The user's [limited W1 exception](SQLite%20Pool%20Ownership%20Investigation.md#accepted-limited-w1-exception) permits internal contracts and controllable-provider tests while SQLite integration and release approval remain blocked. The published compatibility baseline remains fixed at 0.9.2.
 
 ## Release Thesis
 
-> Make DataLinq a first-class component in modern hosted .NET applications through native asynchronous and cancelable execution, explicit dependency-injection and unit-of-work lifetimes, opt-in startup schema validation, and first-class database-free testing support.
+**Historical checkpoint, 2026-09-29:** [W1 is closed](W1%20Closeout.md), [W2 is closed](W2%20Closeout.md), and [W3 is closed](W3%20Closeout.md). The user confirmed reviewer acceptance and authorized merge-commit integration of [PR #230](https://github.com/bazer/DataLinq/pull/230) into `v0.10`. Review fixes through `2988aeac` pass all 4,971 Release quick-plan tests and twelve required CI checks, with clean .NET 8/9/10 builds. Earlier package/full-matrix evidence retains its original commit identity. Performance investigation, optimization and acceptance remain deferred until after feature implementation; official SQLite package adoption, affected reruns, W0-F1 and release acceptance remain separate obligations.
+
+**Current checkpoint, 2026-11-01:** W4 is integrated through PR #251. [W5](W5%20Startup%20Schema%20Validation.md) is implemented for review in PR #254 against `v0.10`. Candidate `0.10.0-w5.9479fe97` passes 9,532 full-plan and 5,437 quick-plan tests, packed/deployed consumers on actual .NET 8/9/10 and all eight constrained-runtime smoke executions. Raw ApiCompat findings remain the 13 accepted W3 diagnostics. The strict platform report still fails on audited pre-existing friend-metadata token matches; SQLite WASM0001 warnings and native mode-2 platform limits remain explicit. See [exact evidence and dispositions](../../../../test-infra/api-compatibility/w5/README.md). This is implementation handoff, not reviewer acceptance, merge or final release certification.
+
+> Make DataLinq a first-class component in modern hosted .NET applications through native asynchronous and cancelable execution, explicit dependency-injection and unit-of-work lifetimes, opt-in startup schema validation, and first-class testing support using isolated SQLite-in-memory fixtures and transactional seeding.
 
 The release is successful when an ordinary ASP.NET Core or Generic Host application can register DataLinq, perform supported reads and writes through honest async APIs, propagate cancellation to the provider, validate schema at startup under an explicit policy, and test application behavior without constructing invalid runtime mocks or pretending that Memory proves SQL-provider semantics.
 
 ## Scope Policy
 
-Development follows the accepted [branch, PR and benchmark workflow](Branch%20PR%20and%20Benchmark%20Workflow.md): a protected `v0.10` integration branch, small feature PRs and a separately identified development performance line on the website.
+Development follows the accepted [branch, PR and benchmark workflow](Branch%20PR%20and%20Benchmark%20Workflow.md): a protected `v0.10` integration branch, small feature PRs except for the agreed single-PR W2 and W3 workflows, and a separately identified development performance line on the website. The 2026-09-28 decision moves further performance investigation, optimization and acceptance to the end of feature implementation; it preserves existing evidence and required correctness/CI checks.
 
 W0-F1 follow-up, 2026-09-17: the [SQLite pool ownership investigation](SQLite%20Pool%20Ownership%20Investigation.md) reproduces the driver race and records the tested correction submitted in [dotnet/efcore#39009](https://github.com/dotnet/efcore/pull/39009). DataLinq's dependency is unchanged. The user's accepted limited exception permits W1 internal contracts and controllable-provider tests while SQLite integration, W0-F1 closeout and release approval remain blocked pending verified package adoption.
+
+The W1 foundations through [automatic recovery rollback](W1%20Automatic%20Recovery%20Rollback.md) are merged. The subsequent [helper lifetime/draining slice](W1%20Helper%20Lifetime%20and%20Draining.md) adds internal callback orchestration, private completion ownership and closure/draining of tracked work. The [W1 completion audit](W1%20Completion%20Audit.md) preserves the full remaining scope, including completion/initialization handoff, mutation/capture, relation coordination, metadata/root contracts and performance evidence. The [eager read follow-through](W1%20Eager%20Read%20Failure%20Reporting.md) adds failure observation before ownership release and independent command/reader cleanup. The [managed async completion slice](W1%20Managed%20Async%20Completion.md) connects completion and helper recovery to existing cache/mutable finalization. Native/public wiring and the separate release gates remain open.
 
 Every workstream in this document is required. There is no stretch-goal section and no automatic rule that completed work creates room for another feature.
 
@@ -91,14 +97,14 @@ Acceptance summary:
 - metadata/existence behavior follows AAPI-64 through AAPI-67: distinct probes, async metadata Option/cancellation semantics, complete runtime validation with captured configuration, and fresh reads of the effective existing database without creation/repair or atomic-DDL promises
 - mutation/callback inventory follows AAPI-68 through AAPI-72: existing families and finite collection insertion, generated helper ownership, narrow nullable Save behavior, unchanged-update async reads, and untyped provider callbacks
 - navigation guidance follows AAPI-73: retain explicit async-loaded results and materialized DTO boundaries without a strict sync-I/O mode or guarantees about later synchronous cache access
-- Memory/capability behavior follows AAPI-74 through AAPI-78: existing query subset, narrow FindAsync lookup, no navigation/prepared-source expansion, legitimate immediate completion and cooperative cancellation, and explicit missing capability without fallback or public SupportsAsync flags; standalone relation graph doubles remain separate
+- Memory/capability behavior follows AAPI-74 through AAPI-78: existing query subset, narrow FindAsync lookup, no navigation/prepared-source expansion, legitimate immediate completion and cooperative cancellation, and explicit missing capability without fallback or public SupportsAsync flags; existing collection doubles retain their own compatibility coverage
 - provider/evidence policy follows AAPI-79 through AAPI-81: SQLite operation-level blocking/locking/cancellation limits, MySQL/MariaDB connection and operation outcomes, separate timeout/recovery settings, and backend/packed-consumer evidence
 - helper boundaries follow AAPI-82 through AAPI-90: synchronous construction/preparation with documented SQLite setup, explicit journal-mode/provisioning execution without automatic creation/repair or atomicity/replay guarantees, complete fluent reads and private builder snapshots, disabled mutation exclusions, public canonical cache lookup, and synchronous maintenance/callbacks
 - diagnostic/configuration behavior follows AAPI-91 through AAPI-99: immutable typed failure snapshots and direct access, independent classification/outcome/recovery, ordered secondary exceptions, preserved constructors and provider settings defaults, bounded pre-setup capture, DLG004 and retained synchronous MariaDB constructor probing
 - AAPI-100 through AAPI-102 resolve inventory G01–G03: raw model readers on the existing class hierarchy, public provider-transaction async completion with legacy defaults and managed ownership boundaries, fixed diagnostic enum values with Unknown = 0, and DataLinq execution-options placement
 - AAPI-103 through AAPI-105 settle generic query Min/Max declarations, the direct local relation predicate/numeric overload list, and provider-interface inherited async-disposal defaults with public virtual base/concrete dispatch
 - AAPI-106 through AAPI-111 settle core runtime-validation supporting types, complete results/failure policy, comparison scope/empty schemas, bounded per-command timeout, async LINQ 10.0.12 and locked 0.9.2 compatibility coverage including Memory
-- OAPI-8/OAPI-9 and the discussed OAPI-7 design policies are resolved through E06. OAPI-7 remains an implementation/manifest/verification gate. The [W0 baseline and evidence plan](W0%20Baseline%20and%20Evidence%20Plan.md) is accepted, including .NET 10 benchmark baselines/candidates; the initial tooling slice is implemented, and clean evidence capture comes next
+- OAPI-8/OAPI-9 and the discussed OAPI-7 design policies are resolved through E06. OAPI-7 remains an implementation/manifest/verification gate. The [W0 baseline and evidence plan](W0%20Baseline%20and%20Evidence%20Plan.md) is accepted, including .NET 10 benchmark baselines/candidates; the tooling and baseline capture are complete, but W0-F1 blocks handoff as recorded in the [evidence index](W0%20Baseline%20Evidence.md)
 
 Explicit non-goals:
 
@@ -116,48 +122,90 @@ Durable design source: [Dependency Injection and Hosting Integration](../../arch
 
 Required contract:
 
-- a deliberate host-integration package boundary
+- common DI/unit-of-work integration in `DataLinq`, provider registration in the existing provider packages, and W5 hosted startup validation in `DataLinq`, organized under extension namespaces as accepted in [H10-1](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#h10-1-integration-in-existing-packages); no new DI/hosting integration packages
 - service registration for generated database models and current providers
+- unnamed and keyed registrations under [H10-4](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#h10-4-registration-configuration-and-keyed-instances), identified by model/key, supporting different providers or different servers for the same model; all read/database/factory services share that selection, with explicit default aliases and errors for duplicate or missing targets
+- explicit provider selection in code, construction recipes resolved lazily, validated immutable settings captured at first resolution, optional host logging, and configuration required only by configuration-based setup; no live database replacement on options reload
+- [H10-9](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#h10-9-registration-surface-options-precedence-and-factory-ownership) registration/options surface: typed settings per registration, defaults/binding/code precedence, explicit connection-source replacement and ambiguity diagnostics, always-container-owned factories, and application-owned existing instances unless explicitly transferred
+- shared singleton `Database<TDatabase>`, provider-owned `ReadOnlyAccess<TDatabase>`, and existing generated `TDatabase` read root under [H10-2](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#h10-2-shared-singleton-read-services), with no per-request/per-scope read-facade construction; transactions and units of work remain explicitly created per operation
 - read access separated from explicit mutable unit-of-work ownership
-- an explicit unit-of-work factory that owns transaction begin, commit, rollback, cancellation, disposal, and terminal-state reporting
+- [H10-8](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#h10-8-session-owner-and-factory-contracts) participant/owner/factory contracts: a separate session interface, owner inheritance with completion/disposal, synchronous logical `Create`, owned `Execute`/`ExecuteAsync`, existing transaction operation families, and session-aware generated model helpers
+- preserve existing source overload resolution under H10-8's [generated helper source compatibility gate](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#generated-helper-source-compatibility), in addition to API/binary compatibility; typed-transaction forwarding overloads remain a candidate solution until verified against the complete generated surface
+- include H10-8's [participant prepared execution](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#prepared-execution-through-participants) for scalar/row and sequence results, synchronously and asynchronously, through a narrow API whose exact shape remains open pending verification; retain the separate participant interface and existing backend capability limits
+- explicit owner-controlled transaction creation/completion/cleanup under [H10-3](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#h10-3-explicit-composable-units-of-work), with participant rollback requests and no mandatory extra `Begin()` step
+- [explicit rollback intent and optional results](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#explicit-rollback-intent-and-optional-results): `RequestRollback` is the sole application-level veto, return values do not control transaction state, and existing integrity/cancellation/recovery checks remain mandatory; general owning helpers and generated services accept ordinary/custom/native/no-value returns
+- [synchronous rollback-request admission](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#rollback-request-admission): normal return guarantees the veto, including during active commands/readers; admitted work may finish, new execution is rejected, and invalid lifetimes throw. Coordinate request/completion admission and preserve the first reason and owner-only recovery
+- recommended native typed success/rollback results and an explicitly selected result-aware convenience may report actual rollback after cleanup without changing existing `CommitAsync` semantics or inferring a veto from a returned case
+- generated-service authoring/wiring under [H10-7](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#h10-7-generated-service-authoring-and-wiring): explicit constructor factory, private business method, matching sync/async owning/participating wrappers, database-bound keyed/default service registration, and explicit singleton/scoped/transient application-service lifetimes
+- optional nullable/no-value result conveniences under [H10-6](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#h10-6-nullable-and-no-value-results), with non-null rollback reasons and guarded `TryUnwrap`; ordinary returns need no wrapper, and invalid-result inspection does not independently poison the transaction; exact small API spelling remains for review
+- distinct result case types and typed storage prepared for later C# union integration without requiring .NET 11 or replacing ThrowAway elsewhere in W4
 - documented singleton/scoped/transient ownership for provider state, generated roots, connections, transactions, units of work, and hosted services
-- Generic Host logging integration without a hard dependency on ASP.NET Core in the first package
-- deterministic shutdown and disposal behavior
+- Generic Host logging integration using the required Microsoft.Extensions dependencies, without an ASP.NET Core dependency; future ASP.NET-dependent helpers require a separate package
+- deterministic shutdown/disposal under [H10-5](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#h10-5-resource-ownership-and-shutdown): container ownership for constructed/factory-created databases, application ownership for existing instances unless explicitly transferred, and one disposal owner across concrete/base/keyed/default aliases
+- prerequisite [alias registration proof](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#alias-registration-proof) before dependent wiring: demonstrate a supported container mechanism and document supported identity/ownership/lifetime combinations; explicitly amend/restrict combinations that cannot meet the guarantees
+- explicit existing-instance transfer under [H10-10](../../architecture/Dependency%20Injection%20and%20Hosting%20Integration.md#h10-10-existing-instance-ownership-handoff) on successful first activation; the application retains ownership until handoff, including never-resolved registrations and activation failure, and container ownership persists afterward
 
 Acceptance summary:
 
 - an ASP.NET Core test host and a worker-style Generic Host can resolve read services and execute one explicit unit of work
+- repeated resolutions and independent scopes share the existing database/read-access/generated-root instances; child scope disposal leaves those services available
+- same-model keyed targets retain separate database/read-root/cache identities and correctly bound factories; defaults alias existing instances without additional construction or disposal ownership
+- registration/container construction performs no provider creation; first resolution captures configuration, and subsequent configuration changes do not mutate or replace the database
+- provider settings are isolated per registration; explicit code overrides bound settings in callback order, connection-source replacement leaves no stale competing source, and effective ambiguity fails clearly
+- generated standalone calls use their selected factory; participating calls retain the explicitly supplied session's database/provider identity
+- generated services support primary/traditional constructors, direct construction, and ordinary/custom/native/no-value returns, preserve keyed/default singleton/scoped identity, and diagnose invalid authoring shapes; independent transient resolutions create distinct activations, with alias forwarding preserving a particular activation; participating wrappers preserve explicit vetoes without interpreting returned cases
+- owners pass directly as participant sessions without exposing raw provider access through that interface; operation returns and generated helper binding remain compatible, and original rollback reasons stay distinct from operational diagnostics
+- unchanged source consumers compile for affected sync/async `Insert`/`Update`/`Save` helpers, with static `Transaction`/`Transaction<TDatabase>` arguments and new session-typed consumers; the full receiver/delegate/named-argument/token matrix preserves return types and standalone versus participant ownership across supported targets/configurations
+- prepared execution through the participant contract retains its supplied registration/transaction, invocation snapshots, cancellation, active-reader/veto rules, and deferred-enumeration lifetime; all four result/execution shapes and unchanged source-taking consumers are verified without raw-access casts, independent transaction creation, or Memory/fake capability expansion
 - concurrent scopes do not share transaction state accidentally
+- explicit nested services share one transaction; mapped or ignored rollback requests cannot permit commit or outer success
+- general owners report an accepted veto by exception after rollback/cleanup; explicitly selected result-aware helpers may return valid rollback outcomes only after an actual veto and confirmed rollback/no started work with successful cleanup
+- failure/default values alone do not veto commit; caught child/inspection exceptions without a request can leave successful writes committable subject to existing runtime guards, while escaping failures retain recovery semantics
+- optional nullable successes unwrap successfully even when null; opted-in no-value results initialize a case, ordinary no-value methods need no wrapper; null rollback reasons are rejected and uninitialized `TryUnwrap` throws without changing transaction state
 - failed commit, cancellation, rollback failure, and disposal paths preserve the existing mutable-instance trust rules
-- application shutdown disposes owned resources exactly once
+- application shutdown preserves once-only underlying DataLinq root cleanup; count public disposal invocations separately and prove any documented repeated calls safe, while generated disposable application services receive one appropriate cleanup invocation per owned activation during successful shutdown
+- supplied instances receive zero container disposal invocations and remain usable after resolution through every supported alias unless ownership was explicitly transferred; workers finish dependent transactions/readers before root disposal, preserving synchronous/asynchronous cleanup and failure contracts
+- factory results are always container-owned; explicit instance transfer occurs on successful first activation, with application ownership retained for never-resolved shutdown and failures before handoff, and container ownership retained after later failures
+- alias proof covers resolution order, scopes, all supported application-service lifetimes/disposal interfaces, both shutdown modes, and H10-10 activation failures; identity assertions or idempotent provider cleanup alone are insufficient
 
 Explicit non-goals:
 
 - implicit ambient transactions or an `AsyncLocal` session
 - automatic transaction creation for ordinary reads
 - automatic migrations at startup
-- named/keyed database registrations
+- live connection-string reload or automatic database/provider replacement
+- distributed transactions across registrations
 - XAML-framework-specific packages
+- savepoint/partial-child rollback, repository-wide ThrowAway replacement, and a requirement to activate native C# union support in W4
+
+**Design checkpoint, 2026-10-05:** H10-1 through H10-10 cover the broad W4 design topics: package placement, shared read lifetimes, unit-of-work ownership/composition, registration/configuration behavior, resource ownership/shutdown, nullable/no-value results, generated-service authoring/wiring, participant/owner/factory contracts, typed registration/options precedence, and explicit instance ownership handoff. H10-4 deliberately promotes basic keyed registration into W4. H10-9 refines factory results to always be container-owned, with borrowed databases supplied through instance registration. H10-10 settles explicit existing-instance transfer on successful first activation, leaving application ownership intact until handoff and container ownership intact afterward. No further broad architecture discussion is required before preparing implementation. Complete public spelling/overloads/annotations and prove activation, alias disposal, generator, runtime, and dependency behavior during implementation API review. The result work remains limited to the transaction contract, with general option/union features and broader ThrowAway replacement deferred. These accepted decisions do not start implementation, close W4, or release W6B from depending on its final production contracts.
+
+**Review amendment, 2026-10-12:** H10-3/H10-6/H10-7/H10-8 now follow explicit rollback intent with optional result conventions and ordinary/custom/no-value service returns. Returned cases no longer create a veto or a permanent invalid-result prohibition; existing runtime safety rules remain required. Synchronous `RequestRollback` admission accepts during active work and throws on invalid lifetime. All four PR #250 findings and the additional lifecycle clarification have recorded dispositions; ownership/compatibility/prepared-execution and lifecycle proof gates remain open for implementation.
 
 ### V10: Startup Schema Validation
 
 Durable design source: [Schema Validation Hooks](../../providers-and-features/Schema%20Validation%20Hooks.md).
 
+**W5 implementation handoff, 2026-11-01:** The [execution record](W5%20Startup%20Schema%20Validation.md#consolidated-w5-candidate-and-review-handoff-2026-11-01) reconciles W5.0–W5.7 against accepted D01–D07, with native provider, host/HTTP, exact-package, isolated-deployment and emitted-contract evidence. Reviewer acceptance remains open. Raw compatibility/platform findings and remaining release obligations retain their explicit dispositions; they are not relabeled as blanket passing gates.
+
 Required contract:
 
-- opt-in startup validation over registered targets
-- explicit fail-fast, warning-only, and disabled policies
+- opt-in startup validation over registered targets, retaining H10-4's model/key identity and reusing the same provider through default aliases
+- no runtime dependency on `datalinq.json`, companion configuration or model source files: compare finalized compiled provider metadata with live metadata using explicit runtime options and the existing connection
+- D06's live server identifier rules and amended exact compiled-model MySQL/MariaDB Include selection, with SQLite's known comparer retained and ambiguous identities rejected
+- D07's structured detected-limitation issues, independent of logging, with typed scope/aspect handling, narrowly withheld unprovable differences and the accepted default issue-failure policy
+- explicit fail-startup, warning-only, and disabled policies
 - reuse of current provider metadata readers, schema comparer, structured differences, and diagnostics
 - cancellation and timeout support aligned with A10
 - clear outcomes for missing secrets, connectivity, metadata read, drift, unsupported differences, and cancellation
-- structured logging without emitted connection secrets
+- concise structured logging of actual error/comparison messages without sanitization, with D05's accepted full in-process context, normal exception chaining and cancellation semantics
 
 Acceptance summary:
 
 - a configured host can fail startup on actionable drift
-- warning-only policy reports the same structured differences and continues
+- warning-only policy reports the same completed comparison findings and continues; failure to complete validation still blocks startup
 - disabled policy performs no database access
-- multiple registered validation targets have deterministic ordering and failure aggregation
+- enabled validation targets execute sequentially in canonical first-selection order, with D04's continuation/stopping rules and a public startup exception carrying ordered comparison/operational outcomes, including successes
 - validation never generates or applies a migration
 
 Explicit non-goals:
@@ -172,36 +220,18 @@ Explicit non-goals:
 
 Durable design source: [Model Testing and Mocking Support](../../testing/Model%20Testing%20and%20Mocking%20Support.md).
 
-Required contract:
+**Implemented for review on 2026-11-15.** The internal harness uses `DataLinq.TestInfrastructure`. The public project, assembly, NuGet package and namespace use `DataLinq.Testing`. [W6 implementation and verification](W6%20Testing%20Support.md#implementation-and-review-handoff-2026-11-15)
 
-- metadata-aware immutable builders with valid row/table/key identity
-- collection and reference relation doubles that implement their full supported interfaces
-- async relation defaults/overrides and generated model-base navigation usable without a database, including the same optional/required/multiple-target outcomes as production; no relation-query capability is required
-- relation graph builders that use DataLinq relation metadata rather than hand-wired property substitution
-- fixture construction and registration over the real `DataLinq.Memory` capability set
-- fake unit-of-work behavior derived from H10, including writes, commit/rollback/disposal recording, and failure injection
-- DI replacement helpers with distinct names for Memory-backed tests and SQLite-in-memory provider tests
-- deterministic IDs, clocks, defaults, and reset behavior where those values are owned by the testing surface
+- Provision and dispose an isolated SQLite-in-memory database using the consumer's model metadata.
+- Supply transactional `Seed` and `SeedAsync` callbacks over the production session, including result-returning forms. Seed related rows explicitly using the keys returned by inserts.
+- Run handlers with the real unit-of-work factory. In hosted tests, replace the selected model/key and preserve generated-service routing, borrowed ownership and W5 startup selections.
+- Prove that committed rows are visible, a constraint failure rolls back preceding writes, fixtures are isolated, and external .NET 8/9/10 consumers can use the packed library.
 
-Acceptance summary:
-
-- application code can test scalar immutable behavior and relation graphs without a live database
-- primary keys, equality, `GetValues()`, and `Mutate()` behave like real generated immutable instances
-- relation direction, missing keys, duplicate keys, nullable references, and composite keys have focused diagnostics
-- Memory-backed tests expose Memory capability failures rather than broadening query behavior
-- provider-backed tests remain the documented authority for SQL translation, physical types, defaults, transactions, and provider behavior
-
-Explicit non-goals:
-
-- a second LINQ-to-Objects query provider
-- mocks that bypass metadata or key invariants
-- simulated provider transaction semantics
-- generated test-shape interfaces before builders demonstrate a concrete need
-- a broad query-assertion DSL in the baseline
+W6 adds zero public mock types. The earlier row and graph builders, typed node handles, automatic FK propagation and new Memory integration are deferred. The production relation mutation design owns future graph insert semantics.
 
 ### G10: Source Type Alias Correctness
 
-Issue source: [#93](https://github.com/bazer/DataLinq/issues/93).
+The [W7 implementation plan](W7%20Source%20Alias%20Correctness.md) covers mapped columns, reference and collection navigations on discovered models, and the file-reader diagnostic agreed on 2026-11-16. [Issue #93](https://github.com/bazer/DataLinq/issues/93)
 
 Required contract:
 
@@ -244,14 +274,14 @@ flowchart LR
     H --> V["V10 startup validation"]
     H --> T["T10 unit-of-work testing"]
     A --> T
-    M["DataLinq.Memory 0.9 preview"] --> T
+    S["SQLite in-memory provider"] --> T
     G["G10 source aliases"] --> R["R10 release closeout"]
     V --> R
     T --> R
     U --> R
 ```
 
-G10 may proceed independently after the baseline is frozen. Relation doubles and immutable builders may start while H10 is being designed, but fake unit-of-work and DI replacement helpers cannot freeze before the real H10 contract.
+G10 may proceed independently after the baseline is frozen. W6 seeding and DI replacement consume the implemented H10, W5 and SQLite contracts.
 
 ## Release Exit Criteria
 
@@ -290,5 +320,7 @@ These are not stretch goals. They remain outside 0.10 until the roadmap is expli
 - [0.10 Async Public API Decisions](Async%20Public%20API%20Decisions.md)
 - [0.10 Async Signature Inventory and Compatibility Matrix](Async%20Signature%20Inventory%20and%20Compatibility%20Matrix.md)
 - [0.10 W0 Baseline and Evidence Plan](W0%20Baseline%20and%20Evidence%20Plan.md)
+- [0.10 W0 Baseline Evidence](W0%20Baseline%20Evidence.md)
+- [0.10 W0 I/O Execution Map](W0%20IO%20Execution%20Map.md)
 - [0.10 Release Evidence and Closeout Implementation Plan](Release%20Evidence%20and%20Closeout%20Implementation%20Plan.md)
 - [DataLinq 0.9 Implementation Roadmap](../v0.9/README.md)

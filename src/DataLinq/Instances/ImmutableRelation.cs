@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Frozen;
 using System.Collections.Generic;
@@ -7,13 +7,14 @@ using System.Linq;
 using System.Threading;
 using DataLinq.Cache;
 using DataLinq.Diagnostics;
+using DataLinq.Execution;
 using DataLinq.Interfaces;
 using DataLinq.Metadata;
 using DataLinq.Mutation;
 
 namespace DataLinq.Instances;
 
-public interface IImmutableRelation<T> : IEnumerable<T> where T : IModelInstance
+public partial interface IImmutableRelation<T> : IEnumerable<T> where T : IModelInstance
 {
     T? this[DataLinqKey key] { get; }
 
@@ -21,7 +22,11 @@ public interface IImmutableRelation<T> : IEnumerable<T> where T : IModelInstance
     ImmutableArray<DataLinqKey> Keys { get; }
     ImmutableArray<T> Values { get; }
 
-    IEnumerable<KeyValuePair<DataLinqKey, T>> AsEnumerable();
+    /// <summary>
+    /// Returns relation rows paired with their primary keys.
+    /// Resolving the keyed collection may synchronously load the relation.
+    /// </summary>
+    IEnumerable<KeyValuePair<DataLinqKey, T>> AsKeyValuePairs();
     void Clear();
     bool Any() => Count != 0;
 
@@ -83,7 +88,7 @@ public interface IImmutableRelation<T> : IEnumerable<T> where T : IModelInstance
     FrozenDictionary<DataLinqKey, T> ToFrozenDictionary();
 }
 
-public class ImmutableRelationMock<T> : IImmutableRelation<T> where T : IModelInstance
+public partial class ImmutableRelationMock<T> : IImmutableRelation<T> where T : IModelInstance
 {
     private readonly IEnumerable<T> list;
     private Lazy<Snapshot> snapshot;
@@ -102,7 +107,7 @@ public class ImmutableRelationMock<T> : IImmutableRelation<T> where T : IModelIn
 
     public ImmutableArray<T> Values => Volatile.Read(ref snapshot).Value.Values;
 
-    public IEnumerable<KeyValuePair<DataLinqKey, T>> AsEnumerable()
+    public IEnumerable<KeyValuePair<DataLinqKey, T>> AsKeyValuePairs()
     {
         return ToFrozenDictionary().AsEnumerable();
     }
@@ -154,12 +159,13 @@ public class ImmutableRelation<T>(DataLinqKey foreignKey, IDataSourceAccess data
 {
 }
 
-public class ImmutableRelation<T, TKey>(TKey foreignKey, IDataSourceAccess dataSource, RelationProperty property) : IImmutableRelation<T>, ICacheNotification
+public partial class ImmutableRelation<T, TKey>(TKey foreignKey, IDataSourceAccess dataSource, RelationProperty property) : IImmutableRelation<T>, ICacheNotification
     where T : IImmutableInstance
     where TKey : notnull
 {
     private RelationSnapshot? snapshot;
     private object clearGeneration = new();
+    private readonly SemaphoreSlim loadSlot = new(1, 1);
 
     // Each subscription belongs to exactly one load. Losing or superseded loads
     // are weakly held by the notification queue and cannot clear a newer snapshot.
@@ -179,7 +185,8 @@ public class ImmutableRelation<T, TKey>(TKey foreignKey, IDataSourceAccess dataS
             if (current is not null)
                 return current;
 
-            var created = Values.ToFrozenDictionary(row => row.PrimaryKeys());
+            // Do not let frozen-dictionary construction silently select a duplicate row.
+            var created = Values.ToDictionary(row => row.PrimaryKeys()).ToFrozenDictionary();
             return Interlocked.CompareExchange(ref instances, created, null) ?? created;
         }
 
@@ -216,13 +223,17 @@ public class ImmutableRelation<T, TKey>(TKey foreignKey, IDataSourceAccess dataS
     public ImmutableArray<DataLinqKey> Keys => GetInstances().Keys;
     public int Count => GetValues().Length;
     public bool ContainsKey(DataLinqKey key) => GetInstances().ContainsKey(key);
-    public IEnumerable<KeyValuePair<DataLinqKey, T>> AsEnumerable() => GetInstances().AsEnumerable();
+    /// <inheritdoc />
+    public IEnumerable<KeyValuePair<DataLinqKey, T>> AsKeyValuePairs() => new KeyValueSequence(this);
     public FrozenDictionary<DataLinqKey, T> ToFrozenDictionary() => GetInstances();
 
     protected TableCache GetTableCache() => GetTableCache(GetDataSource());
     protected TableCache GetTableCache(IDataSourceAccess source) => source.Provider.GetTableCache(property.RelationPart.GetOtherSide().ColumnIndex.Table);
 
     protected IDataSourceAccess GetDataSource()
+        => ResolveDataSource(validateRead: true);
+
+    private IDataSourceAccess ResolveDataSource(bool validateRead)
     {
         if (dataSource is Transaction transaction)
         {
@@ -233,7 +244,7 @@ public class ImmutableRelation<T, TKey>(TKey foreignKey, IDataSourceAccess dataS
                     "switch a transaction-bound relation to committed reads");
                 dataSource = dataSource.Provider.ReadOnlyAccess;
             }
-            else
+            else if (validateRead)
             {
                 transaction.EnsureCanRead("access a transaction-bound relation");
             }
@@ -242,15 +253,41 @@ public class ImmutableRelation<T, TKey>(TKey foreignKey, IDataSourceAccess dataS
         return dataSource;
     }
 
-    protected ImmutableArray<T> GetValues() => GetSnapshot().Values;
+    protected ImmutableArray<T> GetValues()
+    {
+        var source = GetDataSource();
+        using var read = DataSourceAccess.BeginRead(source, "materialize relation values");
+        try
+        {
+            return GetSnapshot(source, read?.Step).Values;
+        }
+        catch (Exception failure)
+        {
+            read?.ReportFailure(failure);
+            throw;
+        }
+    }
 
-    protected FrozenDictionary<DataLinqKey, T> GetInstances() => GetSnapshot().GetInstances();
+    protected FrozenDictionary<DataLinqKey, T> GetInstances()
+    {
+        var source = GetDataSource();
+        using var read = DataSourceAccess.BeginRead(source, "materialize a relation dictionary");
+        try
+        {
+            return GetSnapshot(source, read?.Step).GetInstances();
+        }
+        catch (Exception failure)
+        {
+            read?.ReportFailure(failure);
+            throw;
+        }
+    }
 
-    private RelationSnapshot GetSnapshot()
+    private RelationSnapshot GetSnapshot(IDataSourceAccess source, TransactionOperationGate.Step? owner)
     {
         // Validate transaction state even on cache hits and never reuse a
         // transaction-local snapshot after switching to committed reads.
-        var source = GetDataSource();
+        DataSourceAccess.EnsureReadAllowed(source, "read a relation snapshot", owner);
         var tableCache = GetTableCache(source);
         var current = Volatile.Read(ref snapshot);
         if (current is not null && ReferenceEquals(current.Source, source))
@@ -259,25 +296,50 @@ public class ImmutableRelation<T, TKey>(TKey foreignKey, IDataSourceAccess dataS
             return current;
         }
 
+        loadSlot.Wait();
+        try
+        {
+            current = Volatile.Read(ref snapshot);
+            if (current is not null && ReferenceEquals(current.Source, source))
+            {
+                tableCache.MetricsHandle.RecordRelationCollectionCacheHit();
+                return current;
+            }
+            return LoadSnapshot(source, owner, tableCache);
+        }
+        finally { loadSlot.Release(); }
+    }
+
+    private RelationSnapshot LoadSnapshot(IDataSourceAccess source, TransactionOperationGate.Step? owner, TableCache tableCache)
+    {
         object generation;
         lock (loadLock)
             generation = clearGeneration;
 
-        // I/O and user model construction must not block Clear or notification
-        // callbacks. Concurrent misses may load twice; only one snapshot wins.
+        // The load slot coordinates callers, while Clear and notifications use
+        // only the short state lock and remain independent of I/O.
         var readGeneration = tableCache.CaptureReadGeneration();
-        var values = ToImmutableRelationValues(tableCache.GetRows(foreignKey, property, source));
+        var relationKey = GetRelationCacheKey();
+        var values = ToImmutableRelationValues(tableCache.GetRows(foreignKey, property, source, owner));
+        return PublishSnapshot(source, tableCache, values, generation, readGeneration, relationKey);
+    }
+
+    private RelationSnapshot PublishSnapshot(IDataSourceAccess source, TableCache tableCache,
+        ImmutableArray<T> values, object generation, RowReadGeneration readGeneration,
+        RelationCacheKey? relationKey, bool buildDictionary = false)
+    {
         var created = new RelationSnapshot(this, source, values);
+        if (buildDictionary) _ = created.GetInstances();
         tableCache.MetricsHandle.RecordRelationCollectionLoad();
         tableCache.SubscribeToChanges(
             created,
             source as Transaction,
-            GetRelationCacheKey(),
+            relationKey,
             GetPrimaryKeys(values));
 
         lock (loadLock)
         {
-            current = snapshot;
+            var current = snapshot;
             if (current is not null && ReferenceEquals(current.Source, source))
                 return current;
 
@@ -349,8 +411,22 @@ public class ImmutableRelation<T, TKey>(TKey foreignKey, IDataSourceAccess dataS
 
     public IEnumerator<T> GetEnumerator()
     {
-        // Cast to IEnumerable<T> so that we get an IEnumerator<T>.
-        return ((IEnumerable<T>)GetValues()).GetEnumerator();
+        var source = ResolveDataSource(validateRead: false);
+        return DataSourceAccess.ReadSequence(source, "enumerate a relation",
+            owner => (IEnumerable<T>)GetSnapshot(source, owner).Values).GetEnumerator();
+    }
+
+    private sealed class KeyValueSequence(ImmutableRelation<T, TKey> relation)
+        : IEnumerable<KeyValuePair<DataLinqKey, T>>
+    {
+        public IEnumerator<KeyValuePair<DataLinqKey, T>> GetEnumerator()
+        {
+            var source = relation.ResolveDataSource(validateRead: false);
+            return DataSourceAccess.ReadSequence(source, "enumerate relation keys and values",
+                owner => relation.GetSnapshot(source, owner).GetInstances().AsEnumerable()).GetEnumerator();
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
     IEnumerator IEnumerable.GetEnumerator()

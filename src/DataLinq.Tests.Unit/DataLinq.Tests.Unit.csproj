@@ -9,6 +9,9 @@
 
 	<ItemGroup>
 		<PackageReference Include="TUnit" />
+		<PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+		<PackageReference Include="Microsoft.Extensions.Hosting" />
+		<PackageReference Include="Microsoft.Extensions.Configuration" />
 		<PackageReference Include="ThrowAway" />
 	</ItemGroup>
 
@@ -23,6 +26,7 @@
 		<ProjectReference Include="..\DataLinq.PlatformCompatibility.Smoke\DataLinq.PlatformCompatibility.Smoke.csproj" />
 		<ProjectReference Include="..\DataLinq.SQLite\DataLinq.SQLite.csproj" />
 		<ProjectReference Include="..\DataLinq.Testing\DataLinq.Testing.csproj" />
+		<ProjectReference Include="..\DataLinq.TestInfrastructure\DataLinq.TestInfrastructure.csproj" />
 		<ProjectReference Include="..\DataLinq.Testing.CLI\DataLinq.Testing.CLI.csproj" />
 		<ProjectReference Include="..\DataLinq.Tests.Models\DataLinq.Tests.Models.csproj" />
 		<ProjectReference Include="..\DataLinq.Tools\DataLinq.Tools.csproj" />
