@@ -27,6 +27,12 @@ Supported edits in files under `ModelDirectory`:
 
 DataLinq preserves those supported edits by matching the C# declarations back to database metadata through mapping attributes such as `[Database]`, `[Table]`, `[Column]`, `[ForeignKey]`, and `[Relation]`.
 
+DataLinq checks new relation names against the enclosing model, its generated immutable class, mapped properties and generated members such as async methods, backing fields and metadata handles. For example, a self-reference on `Forsandelser` uses `ForsandelserRelation` for its reverse navigation because C# forbids a property named `Forsandelser` inside that class. Further collisions receive a numeric suffix.
+
+During regeneration, DataLinq reserves your existing class and property names before resolving conflicts for new relations. The CLI reports each new fallback and the conflict that caused it, even if a preserved class rename removes that conflict. Later runs preserve the declared name and omit the original warning.
+
+If an existing navigation conflicts with a member or its enclosing type, regeneration stops before writing files. This can happen when an older generator wrote a property named `Forsandelser` inside `Forsandelser`. Rename the C# property to an available name such as `Children`, keep its `[Relation]` attribute unchanged, and run generation again.
+
 Do not edit mapping attributes just to rename C# members. For example, rename the C# property and keep `[Column("database_column")]` pointing at the real database column.
 
 Do edit mapping attributes when the database mapping itself changed and the model file must describe that new mapping.

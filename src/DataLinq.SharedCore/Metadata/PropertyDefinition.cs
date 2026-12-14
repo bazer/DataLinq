@@ -354,8 +354,42 @@ public record struct EnumProperty
         new(DbEnumValues, CsEnumValues, DeclaredInClass, declaredInModelFile);
 }
 
+internal sealed record RelationNameConflict(string Member, string Kind)
+{
+    internal string DescribeMember(string propertyName)
+    {
+        if (Member == propertyName)
+            return $"'{Member}'";
+        if (Member == propertyName + "Async")
+            return $"the generated method '{Member}'";
+        if (Member == "_" + propertyName)
+            return $"the generated backing field '{Member}'";
+        return $"the generated relation handle '{Member}'";
+    }
+}
+
 public class RelationProperty : PropertyDefinition
 {
+    // Null for a declaration supplied by the user or preserved from existing source.
+    internal string? PreferredGeneratedName { get; private set; }
+
+    // Keep the original cause even if a subsequent model rename removes the conflict.
+    internal RelationNameConflict? GeneratedNameConflict { get; private set; }
+
+    internal void SetGeneratedNameCore(string name, string preferred, RelationNameConflict? conflict)
+    {
+        SetPropertyNameCore(name);
+        PreferredGeneratedName = preferred;
+        GeneratedNameConflict = conflict;
+    }
+
+    internal void CopyNameOriginCore(RelationProperty source)
+    {
+        ThrowIfFrozen();
+        PreferredGeneratedName = source.PreferredGeneratedName;
+        GeneratedNameConflict = source.GeneratedNameConflict;
+    }
+
     public RelationPart RelationPart { get; private set; } = null!;
 
     [Obsolete(MetadataMutationGuard.PublicMutationObsoleteMessage)]
