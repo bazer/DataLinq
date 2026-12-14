@@ -341,11 +341,9 @@ internal static class MetadataDefinitionSnapshot
                 sourceProperty.PropertyName,
                 sourceProperty.CsType,
                 destinationModel,
-                sourceProperty.Attributes)
-            {
-                PreferredGeneratedName = sourceProperty.PreferredGeneratedName
-            };
+                sourceProperty.Attributes);
 
+            destinationProperty.CopyNameOriginCore(sourceProperty);
             destinationProperty.SetCsNullableCore(sourceProperty.CsNullable);
 
             if (sourceProperty.SourceInfo.HasValue)

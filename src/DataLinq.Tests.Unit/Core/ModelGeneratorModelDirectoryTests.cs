@@ -793,6 +793,81 @@ public class ModelGeneratorModelDirectoryTests
 
     [Test]
     [NotInParallel]
+    [Arguments("Account")]
+    [Arguments("ImmutableAccount")]
+    public async Task CreateModels_InvalidPreservedNavigationReportsConflictBeforeWriting(string invalidName)
+    {
+        using var fixture = ModelGeneratorFixture.CreateWithColumns("parent_id INTEGER REFERENCES account(id)");
+        ThrowIfFailed(fixture.Generate(readExistingModels: false));
+        var path = Path.Combine(fixture.ModelDirectory, "Account.cs");
+        var source = File.ReadAllText(path);
+        File.WriteAllText(path, source.Replace(" AccountRelation { get; }", $" {invalidName} {{ get; }}"));
+        var before = Snapshot(fixture.ModelDirectory);
+
+        var result = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
+
+        await Assert.That(result.TryUnwrap(out _, out var failure)).IsFalse();
+        await Assert.That(failure.FailureType).IsEqualTo(DLFailureType.InvalidModel);
+        await Assert.That(failure.Message).Contains($"Account.{invalidName}");
+        await Assert.That(failure.Message).Contains("enclosing");
+        await Assert.That(failure.Message).Contains("[Relation]");
+        await Assert.That(failure.GetMostRelevantSourceLocation()?.File.Name).IsEqualTo("Account.cs");
+        await Assert.That(Snapshot(fixture.ModelDirectory)).IsEqualTo(before);
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task CreateModels_NewScalarConflictingWithPreservedNavigationMethodFailsBeforeWriting()
+    {
+        using var fixture = ModelGeneratorFixture.CreateWithColumns("parent_id INTEGER REFERENCES account(id)");
+        ThrowIfFailed(fixture.Generate(readExistingModels: false));
+        var before = Snapshot(fixture.ModelDirectory);
+        fixture.AddColumn("parent_async TEXT");
+
+        var result = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
+
+        await Assert.That(result.TryUnwrap(out _, out var failure)).IsFalse();
+        await Assert.That(failure.Message).Contains("Account.Parent");
+        await Assert.That(failure.Message).Contains("ParentAsync");
+        await Assert.That(Snapshot(fixture.ModelDirectory)).IsEqualTo(before);
+    }
+
+    [Test]
+    [NotInParallel]
+    [Arguments(false, "AccountRelation")]
+    [Arguments(true, "AccountRelation2")]
+    public async Task CreateModels_InferredNavigationIsAllocatedOnlyAfterMergingScalars(bool addColumn, string expectedName)
+    {
+        using var fixture = ModelGeneratorFixture.CreateWithColumns("parent_id INTEGER REFERENCES account(id)");
+        ThrowIfFailed(fixture.Generate(readExistingModels: false));
+        var path = Path.Combine(fixture.ModelDirectory, "Account.cs");
+        var root = CSharpSyntaxTree.ParseText(File.ReadAllText(path)).GetRoot();
+        var reverse = root.DescendantNodes().OfType<PropertyDeclarationSyntax>()
+            .Single(p => p.Identifier.ValueText == "AccountRelation");
+        File.WriteAllText(path, root.RemoveNode(reverse, SyntaxRemoveOptions.KeepNoTrivia)!.ToFullString());
+        if (addColumn)
+            fixture.AddColumn("account_relation TEXT");
+        fixture.Logs.Clear();
+
+        var result = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
+
+        ThrowIfFailed(result);
+        AssertRegeneratedModelsCompile(fixture, result.Value);
+        var contents = File.ReadAllText(path);
+        await Assert.That(contents).Contains($"IImmutableRelation<Account> {expectedName} {{ get; }}");
+        await Assert.That(fixture.Logs.Count(message => message.Contains($"'Account.{expectedName}' instead"))).IsEqualTo(1);
+        fixture.Logs.Clear();
+        ThrowIfFailed(fixture.Generate(readExistingModels: true, overwriteExistingModels: true));
+        await Assert.That(File.ReadAllText(path)).IsEqualTo(contents);
+        await Assert.That(fixture.Logs.Any(message => message.Contains("would generate relation property"))).IsFalse();
+    }
+
+    [Test]
+    [NotInParallel]
+    [Arguments("Client", "DisplayName", "Parent", "AccountRelation")]
+    [Arguments("Account", "_AccountRelation", "Parent", "AccountRelation2")]
+    [Arguments("Account", "_Parent", "ParentRelation", "AccountRelation")]
+    [Arguments("Account", "DataLinqRelation_AccountRelation", "Parent", "AccountRelation2")]
     [Arguments("AccountRelation", "DisplayName", "Parent", "Account")]
     [Arguments("AccountRelation", "Account", "Parent", "AccountRelation2")]
     [Arguments("Account", "AccountRelation", "Parent", "AccountRelation2")]
@@ -814,12 +889,7 @@ public class ModelGeneratorModelDirectoryTests
         if (original != model)
             File.Move(original, model);
         File.WriteAllText(model, source);
-        using (var sql = new SqliteConnection($"Data Source={Path.Combine(fixture.BasePath, "app.db")}"))
-        {
-            sql.Open();
-            using var alter = new SqliteCommand("ALTER TABLE account ADD COLUMN parent_id INTEGER REFERENCES account(id)", sql);
-            alter.ExecuteNonQuery();
-        }
+        fixture.AddColumn("parent_id INTEGER REFERENCES account(id)");
 
         var result = fixture.Generate(readExistingModels: true, overwriteExistingModels: true);
         ThrowIfFailed(result);
@@ -830,6 +900,16 @@ public class ModelGeneratorModelDirectoryTests
         await Assert.That(contents).Contains($"IImmutableRelation<{modelName}> {reverseName} {{ get; }}");
         if (parentName != "Parent")
             await Assert.That(fixture.Logs.Any(message => message.Contains($"'{modelName}.{parentName}' instead"))).IsTrue();
+        if (scalarName == "_Parent")
+            await Assert.That(fixture.Logs.Any(message => message.Contains("generated backing field '_Parent'"))).IsTrue();
+        var reverseWarnings = fixture.Logs.Where(message => message.Contains($"would generate relation property '{modelName}.Account'")).ToArray();
+        await Assert.That(reverseWarnings.Length).IsEqualTo(reverseName == "Account" ? 0 : 1);
+        if (reverseName != "Account")
+        {
+            await Assert.That(reverseWarnings.Single()).Contains($"'{modelName}.{reverseName}' instead");
+            if (modelName == "Client")
+                await Assert.That(reverseWarnings.Single()).Contains("enclosing model type 'Account'");
+        }
         fixture.Logs.Clear();
         ThrowIfFailed(fixture.Generate(readExistingModels: true, overwriteExistingModels: true));
         await Assert.That(File.ReadAllText(model)).IsEqualTo(contents);
@@ -901,6 +981,14 @@ public class ModelGeneratorModelDirectoryTests
             command.ExecuteNonQuery();
 
             return new ModelGeneratorFixture(basePath, capitalize);
+        }
+
+        public void AddColumn(string definition)
+        {
+            using var sql = new SqliteConnection($"Data Source={Path.Combine(BasePath, "app.db")}");
+            sql.Open();
+            using var alter = new SqliteCommand($"ALTER TABLE account ADD COLUMN {definition}", sql);
+            alter.ExecuteNonQuery();
         }
 
         public Option<DatabaseDefinition, IDLOptionFailure> Generate(bool readExistingModels, bool overwriteExistingModels = false)

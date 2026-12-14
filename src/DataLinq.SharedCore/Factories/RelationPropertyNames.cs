@@ -4,12 +4,72 @@ using DataLinq.Metadata;
 
 namespace DataLinq.Core.Factories;
 
-// The database parser allocates against the model under construction. Regeneration
-// first reserves preserved declarations, which can differ from the database names.
-internal readonly struct RelationPropertyNames(
-    ModelDefinition model, IReadOnlyDictionary<string, RelationProperty> relations)
+// The database parser reserves declarations already in the model. Regeneration
+// starts with the merged scalars and reserves preserved navigations first.
+internal sealed class RelationPropertyNames
 {
-    internal RelationPropertyNames(ModelDefinition model) : this(model, model.RelationProperties) { }
+    private readonly Dictionary<string, string> members = new(StringComparer.Ordinal);
+    private readonly string modelName;
+    private readonly string immutableName;
+
+    internal RelationPropertyNames(ModelDefinition model, bool includeRelations = true)
+    {
+        modelName = model.CsType.Name;
+        immutableName = "Immutable" + modelName;
+        ReserveGeneratedMembers(model);
+
+        foreach (var property in model.ValueProperties.Values)
+        {
+            var name = property.PropertyName;
+            members[name] = "value property";
+            members[GeneratedMemberNames.ColumnIndex(name)] = "generated column index";
+            members[GeneratedMemberNames.ColumnHandle(name)] = "generated column handle";
+            if (GeneratedMemberNames.HasBackingField(property))
+                members["_" + name] = "generated backing field";
+            if (property.EnumProperty is { DeclaredInModelFile: true, DeclaredInClass: true })
+                members[property.CsType.Name] = "nested enum";
+        }
+
+        if (includeRelations)
+            foreach (var relation in model.RelationProperties.Values)
+                Reserve(relation);
+    }
+
+    private void ReserveGeneratedMembers(ModelDefinition model)
+    {
+        // WriteBaseClassPartial and ImmutableModelFileContents both declare members
+        // alongside navigation properties. Only tables have key lookups and Mutate.
+        const string kind = "generated model member";
+        members["DataLinqGeneratedModel"] = kind;
+        members["DataLinqModel"] = kind;
+        members["SetDataLinqGeneratedModel"] = kind;
+        members["NewDataLinqImmutableInstance"] = kind;
+        members["NewDataLinqReadImmutableInstance"] = kind;
+        if (model.TableModel?.Table is not { Type: TableType.Table } table)
+            return;
+
+        members["Mutate"] = kind;
+        if (table.PrimaryKeyColumns.Count == 0)
+            return;
+        members["Get"] = kind;
+        members["GetAsync"] = kind;
+        if (table.PrimaryKeyShape.HasScalarConverter)
+            return;
+        members["TryCreateDataLinqPrimaryKey"] = kind;
+        members["DataLinqProviderKeyRowStoreAccessor"] = kind;
+        if (table.PrimaryKeyColumns.Count > 1)
+            members["DataLinqPrimaryKey"] = kind;
+    }
+
+    internal void Reserve(RelationProperty relation)
+    {
+        var name = relation.PropertyName;
+        members[name] = "relation property";
+        members["_" + name] = "generated backing field";
+        members[GeneratedMemberNames.RelationHandle(name)] = "generated relation handle";
+        if (HasAsyncMethod(relation))
+            members[name + "Async"] = "async navigation method";
+    }
 
     internal string Resolve(string preferred, RelationPartType type)
     {
@@ -28,35 +88,31 @@ internal readonly struct RelationPropertyNames(
         }
     }
 
-    internal string? Conflict(string name, RelationPartType type)
+    internal RelationNameConflict? Conflict(string name, RelationPartType type)
     {
-        var conflict = MemberConflict(name);
-        if (conflict is not null || type != RelationPartType.ForeignKey)
+        // Properties and async methods occur in both classes. Only the immutable
+        // class declares the backing field, and only the base declares the handle.
+        var conflict = NavigationConflict(name)
+            ?? (type == RelationPartType.ForeignKey ? NavigationConflict(name + "Async") : null)
+            ?? MemberConflict("_" + name);
+        if (conflict is not null)
             return conflict;
 
-        // A foreign-key property also emits a method in both partial classes.
-        return MemberConflict(name + "Async") is null ? null : "async navigation conflict";
+        var handle = GeneratedMemberNames.RelationHandle(name);
+        return handle == modelName ? new(handle, "enclosing model type") : MemberConflict(handle);
     }
 
-    private string? MemberConflict(string name)
+    private RelationNameConflict? NavigationConflict(string name)
     {
-        if (name == model.CsType.Name)
-            return "enclosing model type";
-        if (name == "Immutable" + model.CsType.Name)
-            return "enclosing immutable type";
-        if (model.ValueProperties.ContainsKey(name))
-            return "value property";
-        if (relations.ContainsKey(name))
-            return "relation property";
-
-        const string suffix = "Async";
-        if (name.EndsWith(suffix, StringComparison.Ordinal) &&
-            relations.TryGetValue(name.Substring(0, name.Length - suffix.Length), out var relation) &&
-            HasAsyncMethod(relation))
-            return "async navigation method";
-
-        return null;
+        if (name == modelName)
+            return new(name, "enclosing model type");
+        if (name == immutableName)
+            return new(name, "enclosing immutable type");
+        return MemberConflict(name);
     }
+
+    private RelationNameConflict? MemberConflict(string name) =>
+        members.TryGetValue(name, out var kind) ? new RelationNameConflict(name, kind) : null;
 
     // Explicit relations are already in the model when their foreign key is
     // processed later. Until then only their declared type distinguishes the two sides.

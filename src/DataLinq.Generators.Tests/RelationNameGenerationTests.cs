@@ -47,6 +47,15 @@ public class RelationNameGenerationTests : GeneratorTestBase
     [Arguments("ParentAsync", "ParentId", null, "ParentRelation")]
     [Arguments("Node", "ImmutableNodeId", null, "ImmutableNodeRelation")]
     [Arguments("Node", "NodeId", "NodeRelationAsync", "NodeRelation2")]
+    [Arguments("Node", "NodeId", "_NodeRelation", "NodeRelation2")]
+    [Arguments("Node", "ParentId", "DataLinqRelation_Parent", "ParentRelation")]
+    [Arguments("Node", "ÄgarId", "DataLinqRelation__gar", "ÄgarRelation")]
+    [Arguments("DataLinqRelation_Parent", "ParentId", null, "ParentRelation")]
+    [Arguments("Node", "ParentId", "_Parent", "ParentRelation")]
+    [Arguments("Node", "GetId", null, "GetRelation")]
+    [Arguments("Node", "GetAsyncId", null, "GetAsyncRelation")]
+    [Arguments("Node", "MutateId", null, "MutateRelation")]
+    [Arguments("Node", "DataLinqModelId", null, "DataLinqModelRelation")]
     public async Task SelfReference_AvoidsConflictsInGeneratedImplementation(
         string modelName, string foreignKeyName, string? additionalColumn, string expectedName)
     {
@@ -55,8 +64,19 @@ public class RelationNameGenerationTests : GeneratorTestBase
         var database = new MetadataDefinitionFactory().BuildProviderMetadata(draft).ValueOrException();
         var parent = database.TableModels.Single().Model.RelationProperties.Values
             .Single(property => property.RelationPart.Type == RelationPartType.ForeignKey);
+        await AssertCompiles(database);
         await Assert.That(parent.PropertyName).IsEqualTo(expectedName);
-        await Assert.That(MetadataFactory.TryGetGeneratedRelationPropertyFallback(parent, out _, out _)).IsTrue();
+        await Assert.That(MetadataFactory.TryGetGeneratedRelationPropertyFallback(parent, out _, out var kind)).IsTrue();
+        if (modelName == "ParentAsync")
+            await Assert.That(kind).IsEqualTo("async navigation conflict");
+    }
+
+    [Test]
+    public async Task BackingFieldInImmutableClassCanMatchBaseClassName()
+    {
+        var draft = SelfReferenceDraft("_Parent", false, false, foreignKeyName: "ParentId");
+        var database = new MetadataDefinitionFactory().BuildProviderMetadata(draft).ValueOrException();
+        await Assert.That(database.TableModels.Single().Model.RelationProperties.Keys).Contains("Parent");
         await AssertCompiles(database);
     }
 

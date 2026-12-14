@@ -776,13 +776,13 @@ public class GeneratorFileFactory
         value is null ? "null" : FormatStringLiteral(value);
 
     private static string GetGeneratedColumnIndexName(ValueProperty property) =>
-        $"DataLinqColumnIndex_{GetGeneratedIdentifierSuffix(property.PropertyName)}";
+        GeneratedMemberNames.ColumnIndex(property.PropertyName);
 
     private static string GetGeneratedColumnHandleName(ValueProperty property) =>
-        $"DataLinqColumn_{GetGeneratedIdentifierSuffix(property.PropertyName)}";
+        GeneratedMemberNames.ColumnHandle(property.PropertyName);
 
     private static string GetGeneratedRelationHandleName(RelationProperty property) =>
-        $"DataLinqRelation_{GetGeneratedIdentifierSuffix(property.PropertyName)}";
+        GeneratedMemberNames.RelationHandle(property.PropertyName);
 
     private static string? GetProviderKeyRowStoreAccessorExpression(ModelDefinition model)
     {
@@ -793,25 +793,6 @@ public class GeneratorFileFactory
 
         return $"new {GetGlobalTypeName(model.CsType)}.DataLinqProviderKeyRowStoreAccessor()";
     }
-
-    private static string GetGeneratedIdentifierSuffix(string name)
-    {
-        var chars = name
-            .Select(static character => IsAsciiIdentifierCharacter(character) ? character : '_')
-            .ToArray();
-
-        var suffix = new string(chars);
-        if (string.IsNullOrEmpty(suffix) || char.IsDigit(suffix[0]))
-            return $"_{suffix}";
-
-        return suffix;
-    }
-
-    private static bool IsAsciiIdentifierCharacter(char character) =>
-        character == '_'
-        || (character >= '0' && character <= '9')
-        || (character >= 'A' && character <= 'Z')
-        || (character >= 'a' && character <= 'z');
 
     private static string FormatBool(bool value) =>
         value ? "true" : "false";
@@ -1257,9 +1238,7 @@ public class GeneratorFileFactory
             // RowData detaches binary values on access. Memoizing that public
             // copy would let callers mutate the cached immutable model through
             // later getter calls, even though RowData itself remains unchanged.
-            var binaryValue = valueProperty.CsType.Type == typeof(byte[]) ||
-                valueProperty.CsType.Name is "byte[]" or "System.Byte[]" ||
-                (valueProperty.CsType.Namespace == "System" && valueProperty.CsType.Name == "Byte[]");
+            var binaryValue = !GeneratedMemberNames.HasBackingField(valueProperty);
             if (!binaryValue)
                 yield return $"{namespaceTab}{tab}private object{GetUseNullableReferenceTypes()} _{c.ValueProperty.PropertyName};";
 

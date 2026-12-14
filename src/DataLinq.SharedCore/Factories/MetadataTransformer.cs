@@ -392,12 +392,16 @@ public class MetadataTransformer
                         : attribute)
                 );
 
+                // Reading [ForeignKey] can infer a navigation absent from the source.
+                // Only an actual declaration owns a fixed C# name during regeneration.
+                finalRelationProperty.CopyNameOriginCore(srcRelation);
+
                 // Create a new RelationPart with the merged definition and the C# name
                 var finalRelationPart = new RelationPart(
                     destRelation.RelationPart.ColumnIndex,
                     mergedRelationDefinition,
                     destRelation.RelationPart.Type,
-                    srcRelation.PropertyName
+                    srcRelation.PreferredGeneratedName is null ? srcRelation.PropertyName : string.Empty
                 );
 
                 if (finalRelationPart.Type == RelationPartType.ForeignKey)
@@ -418,35 +422,42 @@ public class MetadataTransformer
         }
 
         var model = destTable.Model;
-        var reserved = new Dictionary<string, RelationProperty>(StringComparer.Ordinal);
+        var names = new RelationPropertyNames(model, includeRelations: false);
         foreach (var relation in finalRelations)
         {
             if (relation.PreferredGeneratedName is not null)
                 continue;
-            if (model.ValueProperties.ContainsKey(relation.PropertyName) || reserved.ContainsKey(relation.PropertyName))
+            if (names.Conflict(relation.PropertyName, relation.RelationPart.Type) is { } conflict)
+            {
+                var reason = conflict.Member == relation.PropertyName && conflict.Kind is "value property" or "relation property"
+                    ? $"Regeneration would create duplicate property '{relation.PropertyName}' on model '{model.CsType.Name}'."
+                    : $"Cannot preserve relation '{model.CsType.Name}.{relation.PropertyName}' because {conflict.DescribeMember(relation.PropertyName)} conflicts with the {conflict.Kind}.";
                 return DLOptionFailure.Fail(DLFailureType.InvalidModel,
-                    $"Regeneration would create duplicate property '{relation.PropertyName}' on model '{model.CsType.Name}'. Rename the existing relation property to avoid the collision.", srcTable.Model);
-            reserved.Add(relation.PropertyName, relation);
+                    $"{reason} Rename the C# navigation property and keep its [Relation] attribute unchanged.",
+                    srcTable.Model.RelationProperties.TryGetValue(relation.PropertyName, out var source) ? source : srcTable.Model);
+            }
+            names.Reserve(relation);
         }
 
         // A class or property rename can invalidate the name chosen from the schema.
         // Reserve unaffected names first so a replacement cannot displace another navigation.
-        var names = new RelationPropertyNames(model, reserved);
         var conflicts = new List<RelationProperty>();
         foreach (var relation in finalRelations)
         {
             if (relation.PreferredGeneratedName is null)
                 continue;
             if (names.Conflict(relation.PropertyName, relation.RelationPart.Type) is null)
-                reserved.Add(relation.PropertyName, relation);
+                names.Reserve(relation);
             else
                 conflicts.Add(relation);
         }
 
         foreach (var relation in conflicts)
         {
-            relation.SetPropertyNameCore(names.Resolve(relation.PreferredGeneratedName!, relation.RelationPart.Type));
-            reserved.Add(relation.PropertyName, relation);
+            var preferred = relation.PreferredGeneratedName!;
+            var type = relation.RelationPart.Type;
+            relation.SetGeneratedNameCore(names.Resolve(preferred, type), preferred, names.Conflict(preferred, type));
+            names.Reserve(relation);
         }
 
         // Replace the old relation properties with the new, correctly merged list.

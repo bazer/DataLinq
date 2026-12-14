@@ -272,26 +272,20 @@ public class ModelGenerator : Generator
             .Where(tableModel => !tableModel.IsStub)
             .SelectMany(tableModel => tableModel.Model.RelationProperties.Values))
         {
-            if (!MetadataFactory.TryGetGeneratedRelationPropertyFallback(
-                relationProperty,
-                out var preferredPropertyName,
-                out var existingPropertyKind))
-            {
+            if (relationProperty.GeneratedNameConflict is not { } conflict)
                 continue;
-            }
 
             var relation = relationProperty.RelationPart.Relation;
             var modelName = relationProperty.Model.CsType.Name;
-            var conflict = existingPropertyKind switch
+            var preferredPropertyName = relationProperty.PreferredGeneratedName!;
+            var reason = conflict.Kind switch
             {
-                "enclosing model type" => $"that name matches the enclosing model type '{modelName}'",
-                "enclosing immutable type" => $"that name matches the generated immutable type 'Immutable{modelName}'",
-                "async navigation conflict" => $"the generated method '{preferredPropertyName}Async' would conflict with another member or its enclosing type",
-                "async navigation method" => $"model '{modelName}' already defines an async navigation method with that name",
-                _ => $"model '{modelName}' already defines a {existingPropertyKind} with that name"
+                "enclosing model type" or "enclosing immutable type" when conflict.Member == preferredPropertyName =>
+                    $"that name matched the {conflict.Kind} '{conflict.Member}' during generation",
+                _ => $"{conflict.DescribeMember(preferredPropertyName)} conflicted with the {conflict.Kind} during generation"
             };
             log(
-                $"Warning: Foreign key '{relation.ConstraintName}' on table '{relation.ForeignKey.ColumnIndex.Table.DbName}' would generate relation property '{modelName}.{preferredPropertyName}', but {conflict}. Generated relation property '{modelName}.{relationProperty.PropertyName}' instead. Add an explicit [Relation] property with a non-conflicting name to control this.");
+                $"Warning: Foreign key '{relation.ConstraintName}' on table '{relation.ForeignKey.ColumnIndex.Table.DbName}' would generate relation property '{modelName}.{preferredPropertyName}', but {reason}. Generated relation property '{modelName}.{relationProperty.PropertyName}' instead. Add an explicit [Relation] property with a non-conflicting name to control this.");
         }
     }
 }

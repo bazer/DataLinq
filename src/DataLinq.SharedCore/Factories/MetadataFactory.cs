@@ -3762,6 +3762,17 @@ public static partial class MetadataFactory
                 table.ColumnIndices.AddCore(new ColumnIndex($"{table.DbName}_primary_key", IndexCharacteristic.PrimaryKey, IndexType.BTREE, primaryKeyColumns));
         }
 
+        var namesByModel = new Dictionary<ModelDefinition, RelationPropertyNames>();
+        RelationPropertyNames NamesFor(ModelDefinition model)
+        {
+            if (!namesByModel.TryGetValue(model, out var names))
+            {
+                names = new RelationPropertyNames(model);
+                namesByModel.Add(model, names);
+            }
+            return names;
+        }
+
         for (var groupStart = 0; groupStart < foreignKeys.Count; groupStart++)
         {
             var firstGroupItem = foreignKeys[groupStart];
@@ -3876,7 +3887,7 @@ public static partial class MetadataFactory
                 : null;
             var manyToOnePropName = preferredManyToOneName is null
                 ? null
-                : new RelationPropertyNames(manySideModel).Resolve(preferredManyToOneName, RelationPartType.ForeignKey);
+                : NamesFor(manySideModel).Resolve(preferredManyToOneName, RelationPartType.ForeignKey);
 
             var oneRelationPropertyResolved = TryGetRelationProperty(
                 oneSideModel,
@@ -3895,7 +3906,7 @@ public static partial class MetadataFactory
                 : null;
             var oneToManyPropName = preferredOneToManyName is null
                 ? null
-                : new RelationPropertyNames(oneSideModel).Resolve(preferredOneToManyName, RelationPartType.CandidateKey);
+                : NamesFor(oneSideModel).Resolve(preferredOneToManyName, RelationPartType.CandidateKey);
 
             if (relationFailures.Count > 0)
             {
@@ -3925,7 +3936,7 @@ public static partial class MetadataFactory
             {
                 var propType = oneSideModel.CsType;
                 var propAttr = new RelationAttribute(oneSideModel.Table.DbName, candidateColumns.Select(x => x.DbName).ToArray(), firstAttribute.Name);
-                AddRelationPropertyCore(manySideModel, manyToOnePropName!, propType, manySidePart, propAttr, preferredManyToOneName);
+                AddRelationPropertyCore(manySideModel, manyToOnePropName!, propType, manySidePart, propAttr, preferredManyToOneName, NamesFor(manySideModel));
                 generatedRelationProperties = true;
             }
 
@@ -3941,7 +3952,7 @@ public static partial class MetadataFactory
                 var genericTypeName = manySideModel.CsType.Name;
                 var propType = new CsTypeDeclaration($"IImmutableRelation<{genericTypeName}>", "DataLinq.Instances", ModelCsType.Interface);
                 var propAttr = new RelationAttribute(manySideModel.Table.DbName, foreignKeyColumns.Select(x => x.DbName).ToArray(), firstAttribute.Name);
-                AddRelationPropertyCore(oneSideModel, oneToManyPropName!, propType, oneSidePart, propAttr, preferredOneToManyName);
+                AddRelationPropertyCore(oneSideModel, oneToManyPropName!, propType, oneSidePart, propAttr, preferredOneToManyName, NamesFor(oneSideModel));
                 generatedRelationProperties = true;
             }
         }
@@ -4197,16 +4208,16 @@ public static partial class MetadataFactory
         out string existingPropertyKind)
     {
         preferredPropertyName = relationProperty.PreferredGeneratedName ?? string.Empty;
-        existingPropertyKind = string.Empty;
-
-        // Both directions of a self-reference can select the same fallback before
-        // either is added. The final name may therefore have an additional _2 suffix.
-        if (relationProperty.PreferredGeneratedName is null || relationProperty.PropertyName == preferredPropertyName)
+        if (relationProperty.GeneratedNameConflict is not { } conflict)
+        {
+            existingPropertyKind = string.Empty;
             return false;
+        }
 
-        existingPropertyKind = new RelationPropertyNames(relationProperty.Model)
-            .Conflict(preferredPropertyName, relationProperty.RelationPart.Type) ?? string.Empty;
-        return existingPropertyKind.Length != 0;
+        existingPropertyKind = conflict.Member == preferredPropertyName + "Async"
+            ? "async navigation conflict"
+            : conflict.Kind;
+        return true;
     }
 
     private static IDLOptionFailure CreateRelationPropertyFailure(
@@ -4319,26 +4330,27 @@ public static partial class MetadataFactory
 
     internal static void AddRelationPropertyCore(
         ModelDefinition model, string propertyName, CsTypeDeclaration propertyType, RelationPart relationPart,
-        RelationAttribute relationAttribute, string? preferredGeneratedName = null)
+        RelationAttribute relationAttribute, string? preferredGeneratedName = null, RelationPropertyNames? names = null)
     {
         var originalPropertyName = propertyName;
         var i = 2;
-        var names = new RelationPropertyNames(model);
+        names ??= new RelationPropertyNames(model);
         while (names.Conflict(propertyName, relationPart.Type) is not null)
         {
             propertyName = $"{originalPropertyName}_{i++}";
         }
 
-        var relationProperty = new RelationProperty(propertyName, propertyType, model, [relationAttribute])
-        {
-            PreferredGeneratedName = preferredGeneratedName
-        };
+        var relationProperty = new RelationProperty(propertyName, propertyType, model, [relationAttribute]);
+        if (preferredGeneratedName != null)
+            relationProperty.SetGeneratedNameCore(propertyName, preferredGeneratedName,
+                preferredGeneratedName == propertyName ? null : names.Conflict(preferredGeneratedName, relationPart.Type));
         relationProperty.SetRelationNameCore(relationAttribute.Name);
         relationProperty.SetRelationPartCore(relationPart); // Directly link the part
         if (relationPart.Type == RelationPartType.ForeignKey && relationPart.ColumnIndex.Columns.Any(x => x.Nullable))
             relationProperty.SetCsNullableCore();
 
         model.AddPropertyCore(relationProperty);
+        names.Reserve(relationProperty);
 
         // Also ensure the back-reference on the index is set
         if (!relationPart.ColumnIndex.RelationParts.Contains(relationPart))
