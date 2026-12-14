@@ -27,7 +27,9 @@ Supported edits in files under `ModelDirectory`:
 
 DataLinq preserves those supported edits by matching the C# declarations back to database metadata through mapping attributes such as `[Database]`, `[Table]`, `[Column]`, `[ForeignKey]`, and `[Relation]`.
 
-Automatically named relation properties avoid names already used by mapped properties or the enclosing model type. For example, a self-reference on `Forsandelser` uses `ForsandelserRelation` for its reverse navigation instead of the invalid member name `Forsandelser`. Further collisions receive a suffix. The CLI reports the fallback name; you can rename the relation property while keeping its `[Relation]` attribute unchanged, and normal regeneration preserves that edit.
+DataLinq checks new relation names against the enclosing model, its generated immutable class, mapped properties and async navigation methods. For example, a self-reference on `Forsandelser` uses `ForsandelserRelation` for its reverse navigation because C# forbids a property named `Forsandelser` inside that class. Further collisions receive a numeric suffix. The CLI reports each fallback name.
+
+During regeneration, DataLinq reserves your existing class and property names before resolving conflicts for new relations. To rename a navigation, keep its `[Relation]` attribute unchanged. Later runs preserve the name and omit the original fallback warning.
 
 Do not edit mapping attributes just to rename C# members. For example, rename the C# property and keep `[Column("database_column")]` pointing at the real database column.
 

@@ -793,11 +793,13 @@ public class ModelGeneratorModelDirectoryTests
 
     [Test]
     [NotInParallel]
-    [Arguments("AccountRelation", "DisplayName", "Account")]
-    [Arguments("AccountRelation", "Account", "AccountRelation2")]
-    [Arguments("Account", "AccountRelation", "AccountRelation2")]
+    [Arguments("AccountRelation", "DisplayName", "Parent", "Account")]
+    [Arguments("AccountRelation", "Account", "Parent", "AccountRelation2")]
+    [Arguments("Account", "AccountRelation", "Parent", "AccountRelation2")]
+    [Arguments("Parent", "DisplayName", "ParentRelation", "AccountRelation")]
+    [Arguments("Account", "ParentAsync", "ParentRelation", "AccountRelation")]
     public async Task CreateModels_NewSelfReferenceRespectsPreservedNames(
-        string modelName, string scalarName, string reverseName)
+        string modelName, string scalarName, string parentName, string reverseName)
     {
         using var fixture = ModelGeneratorFixture.Create();
         ThrowIfFailed(fixture.Generate(readExistingModels: false));
@@ -824,7 +826,10 @@ public class ModelGeneratorModelDirectoryTests
         AssertRegeneratedModelsCompile(fixture, result.Value);
         var contents = File.ReadAllText(model);
         await Assert.That(contents).Contains($"string {scalarName} {{ get; }}");
+        await Assert.That(contents).Contains($"{modelName}? {parentName} {{ get; }}");
         await Assert.That(contents).Contains($"IImmutableRelation<{modelName}> {reverseName} {{ get; }}");
+        if (parentName != "Parent")
+            await Assert.That(fixture.Logs.Any(message => message.Contains($"'{modelName}.{parentName}' instead"))).IsTrue();
         fixture.Logs.Clear();
         ThrowIfFailed(fixture.Generate(readExistingModels: true, overwriteExistingModels: true));
         await Assert.That(File.ReadAllText(model)).IsEqualTo(contents);

@@ -281,11 +281,17 @@ public class ModelGenerator : Generator
             }
 
             var relation = relationProperty.RelationPart.Relation;
-            var conflict = existingPropertyKind == "enclosing model type"
-                ? $"that name matches the enclosing model type '{relationProperty.Model.CsType.Name}'"
-                : $"model '{relationProperty.Model.CsType.Name}' already defines a {existingPropertyKind} with that name";
+            var modelName = relationProperty.Model.CsType.Name;
+            var conflict = existingPropertyKind switch
+            {
+                "enclosing model type" => $"that name matches the enclosing model type '{modelName}'",
+                "enclosing immutable type" => $"that name matches the generated immutable type 'Immutable{modelName}'",
+                "async navigation conflict" => $"the generated method '{preferredPropertyName}Async' would conflict with another member or its enclosing type",
+                "async navigation method" => $"model '{modelName}' already defines an async navigation method with that name",
+                _ => $"model '{modelName}' already defines a {existingPropertyKind} with that name"
+            };
             log(
-                $"Warning: Foreign key '{relation.ConstraintName}' on table '{relation.ForeignKey.ColumnIndex.Table.DbName}' would generate relation property '{relationProperty.Model.CsType.Name}.{preferredPropertyName}', but {conflict}. Generated relation property '{relationProperty.Model.CsType.Name}.{relationProperty.PropertyName}' instead. Add an explicit [Relation] property with a non-conflicting name to control this.");
+                $"Warning: Foreign key '{relation.ConstraintName}' on table '{relation.ForeignKey.ColumnIndex.Table.DbName}' would generate relation property '{modelName}.{preferredPropertyName}', but {conflict}. Generated relation property '{modelName}.{relationProperty.PropertyName}' instead. Add an explicit [Relation] property with a non-conflicting name to control this.");
         }
     }
 }

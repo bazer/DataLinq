@@ -44,6 +44,23 @@ public class RelationNameGenerationTests : GeneratorTestBase
     }
 
     [Test]
+    [Arguments("ParentAsync", "ParentId", null, "ParentRelation")]
+    [Arguments("Node", "ImmutableNodeId", null, "ImmutableNodeRelation")]
+    [Arguments("Node", "NodeId", "NodeRelationAsync", "NodeRelation2")]
+    public async Task SelfReference_AvoidsConflictsInGeneratedImplementation(
+        string modelName, string foreignKeyName, string? additionalColumn, string expectedName)
+    {
+        var draft = SelfReferenceDraft(modelName, false, false,
+            additionalColumn is null ? [] : [Column(additionalColumn)], foreignKeyName);
+        var database = new MetadataDefinitionFactory().BuildProviderMetadata(draft).ValueOrException();
+        var parent = database.TableModels.Single().Model.RelationProperties.Values
+            .Single(property => property.RelationPart.Type == RelationPartType.ForeignKey);
+        await Assert.That(parent.PropertyName).IsEqualTo(expectedName);
+        await Assert.That(MetadataFactory.TryGetGeneratedRelationPropertyFallback(parent, out _, out _)).IsTrue();
+        await AssertCompiles(database);
+    }
+
+    [Test]
     [Arguments("ParentRelation", false, "ParentRelation2")]
     [Arguments("ParentRelation2", true, "ParentRelation3")]
     public async Task FallbackCandidateMatchingModelName_IsSkippedAndCompiles(
@@ -64,7 +81,7 @@ public class RelationNameGenerationTests : GeneratorTestBase
     [Test]
     public async Task ExplicitRelationOccupyingFallbackName_IsPreservedAndCompiles()
     {
-        var draft = SelfReferenceDraft("Forsandelser", false, false);
+        var draft = SelfReferenceDraft("Forsandelser", false, true);
         var table = draft.TableModels.Single();
         draft = draft with
         {
@@ -84,7 +101,44 @@ public class RelationNameGenerationTests : GeneratorTestBase
         var model = database.TableModels.Single().Model;
         await Assert.That(model.RelationProperties["ForsandelserRelation"].RelationPart.Type).IsEqualTo(RelationPartType.ForeignKey);
         await Assert.That(model.RelationProperties["ForsandelserRelation2"].RelationPart.Type).IsEqualTo(RelationPartType.CandidateKey);
+        await Assert.That(MetadataFactory.TryGetGeneratedRelationPropertyFallback(
+            model.RelationProperties["ForsandelserRelation"], out _, out _)).IsFalse();
         await AssertCompiles(database);
+    }
+
+    [Test]
+    [Arguments(false, "ParentAsyncRelation")]
+    [Arguments(true, "ParentAsync")]
+    public async Task LaterExplicitRelationReservesAsyncMethodOnlyForReferences(bool collection, string expectedName)
+    {
+        var draft = SelfReferenceDraft("Node", false, false, foreignKeyName: "ParentAsyncId");
+        var table = draft.TableModels.Single();
+        var later = Column("OtherId") with
+        {
+            Column = new("OtherId") { ForeignKey = true, DbTypes = [new(DatabaseType.MariaDB, "int")] },
+            Attributes = [new ColumnAttribute("OtherId"), new ForeignKeyAttribute("forsandelser", "ForsandelseID", "fk_other")]
+        };
+        draft = draft with
+        {
+            TableModels = [table with
+            {
+                Model = table.Model with
+                {
+                    ValueProperties = [.. table.Model.ValueProperties, later],
+                    RelationProperties = [new("Parent", collection
+                        ? new("IImmutableRelation<Node>", "DataLinq.Instances", ModelCsType.Interface)
+                        : table.Model.CsType)
+                    {
+                        Attributes = [new RelationAttribute("forsandelser", collection ? "OtherId" : "ForsandelseID", "fk_other")]
+                    }]
+                }
+            }]
+        };
+        var database = new MetadataDefinitionFactory().BuildProviderMetadata(draft).ValueOrException();
+        await AssertCompiles(database);
+        var properties = database.TableModels.Single().Model.RelationProperties;
+        await Assert.That(properties["Parent"].RelationName).IsEqualTo("fk_other");
+        await Assert.That(properties[expectedName].RelationName).IsEqualTo("fk_self");
     }
 
     [Test]
@@ -123,9 +177,9 @@ public class RelationNameGenerationTests : GeneratorTestBase
         var files = new ModelFileFactory(new ModelFileFactoryOptions()).CreateModelFiles(database).ToArray();
         var trees = files.Select(file => CSharpSyntaxTree.ParseText(file.contents, path: file.path)).ToArray();
         var (compilation, diagnostics, generated) = RunGeneratorWithDiagnostics(trees);
-        await Assert.That(generated.Any()).IsTrue();
         await Assert.That(diagnostics.Concat(compilation.GetDiagnostics())
             .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)).IsEmpty();
+        await Assert.That(generated.Any()).IsTrue();
     }
 
     private static MetadataDatabaseDraft SelfReferenceDraft(

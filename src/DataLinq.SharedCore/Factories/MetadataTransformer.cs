@@ -417,28 +417,36 @@ public class MetadataTransformer
             }
         }
 
-        var names = new HashSet<string>(destTable.Model.ValueProperties.Keys, StringComparer.Ordinal);
+        var model = destTable.Model;
+        var reserved = new Dictionary<string, RelationProperty>(StringComparer.Ordinal);
         foreach (var relation in finalRelations)
-            if (relation.PreferredGeneratedName is null && !names.Add(relation.PropertyName))
+        {
+            if (relation.PreferredGeneratedName is not null)
+                continue;
+            if (model.ValueProperties.ContainsKey(relation.PropertyName) || reserved.ContainsKey(relation.PropertyName))
                 return DLOptionFailure.Fail(DLFailureType.InvalidModel,
-                    $"Regeneration would create duplicate property '{relation.PropertyName}' on model '{destTable.Model.CsType.Name}'. Rename the existing relation property to avoid the collision.", srcTable.Model);
+                    $"Regeneration would create duplicate property '{relation.PropertyName}' on model '{model.CsType.Name}'. Rename the existing relation property to avoid the collision.", srcTable.Model);
+            reserved.Add(relation.PropertyName, relation);
+        }
 
         // A class or property rename can invalidate the name chosen from the schema.
-        // Reserve all unaffected names first so a replacement cannot displace another navigation.
-        names.Add(destTable.Model.CsType.Name);
+        // Reserve unaffected names first so a replacement cannot displace another navigation.
+        var names = new RelationPropertyNames(model, reserved);
         var conflicts = new List<RelationProperty>();
         foreach (var relation in finalRelations)
-            if (relation.PreferredGeneratedName is not null && !names.Add(relation.PropertyName))
+        {
+            if (relation.PreferredGeneratedName is null)
+                continue;
+            if (names.Conflict(relation.PropertyName, relation.RelationPart.Type) is null)
+                reserved.Add(relation.PropertyName, relation);
+            else
                 conflicts.Add(relation);
+        }
 
         foreach (var relation in conflicts)
         {
-            var preferred = relation.PreferredGeneratedName!;
-            var name = names.Contains(preferred)
-                ? MetadataFactory.GetAvailableGeneratedRelationPropertyName(preferred, names.Contains)
-                : preferred;
-            names.Add(name);
-            relation.SetPropertyNameCore(name);
+            relation.SetPropertyNameCore(names.Resolve(relation.PreferredGeneratedName!, relation.RelationPart.Type));
+            reserved.Add(relation.PropertyName, relation);
         }
 
         // Replace the old relation properties with the new, correctly merged list.

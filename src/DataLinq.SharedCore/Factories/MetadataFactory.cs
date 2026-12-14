@@ -3876,7 +3876,7 @@ public static partial class MetadataFactory
                 : null;
             var manyToOnePropName = preferredManyToOneName is null
                 ? null
-                : ResolveGeneratedRelationPropertyName(manySideModel, preferredManyToOneName);
+                : new RelationPropertyNames(manySideModel).Resolve(preferredManyToOneName, RelationPartType.ForeignKey);
 
             var oneRelationPropertyResolved = TryGetRelationProperty(
                 oneSideModel,
@@ -3895,7 +3895,7 @@ public static partial class MetadataFactory
                 : null;
             var oneToManyPropName = preferredOneToManyName is null
                 ? null
-                : ResolveGeneratedRelationPropertyName(oneSideModel, preferredOneToManyName);
+                : new RelationPropertyNames(oneSideModel).Resolve(preferredOneToManyName, RelationPartType.CandidateKey);
 
             if (relationFailures.Count > 0)
             {
@@ -4204,44 +4204,9 @@ public static partial class MetadataFactory
         if (relationProperty.PreferredGeneratedName is null || relationProperty.PropertyName == preferredPropertyName)
             return false;
 
-        existingPropertyKind = GetRelationPropertyNameConflict(relationProperty.Model, preferredPropertyName) ?? string.Empty;
+        existingPropertyKind = new RelationPropertyNames(relationProperty.Model)
+            .Conflict(preferredPropertyName, relationProperty.RelationPart.Type) ?? string.Empty;
         return existingPropertyKind.Length != 0;
-    }
-
-    private static string ResolveGeneratedRelationPropertyName(ModelDefinition model, string propertyName)
-    {
-        return GetRelationPropertyNameConflict(model, propertyName) is null
-            ? propertyName
-            : GetAvailableGeneratedRelationPropertyName(propertyName, name => GetRelationPropertyNameConflict(model, name) is not null);
-    }
-
-    internal static string GetAvailableGeneratedRelationPropertyName(string propertyName, Func<string, bool> isTaken)
-    {
-        var fallbackName = $"{propertyName}Relation";
-        if (!isTaken(fallbackName))
-            return fallbackName;
-
-        for (var suffix = 2; ; suffix++)
-        {
-            var candidateName = $"{fallbackName}{suffix}";
-            if (!isTaken(candidateName))
-                return candidateName;
-        }
-    }
-
-    private static string? GetRelationPropertyNameConflict(ModelDefinition model, string propertyName)
-    {
-        // C# disallows a member with the same name as its enclosing type.
-        if (string.Equals(model.CsType.Name, propertyName, StringComparison.Ordinal))
-            return "enclosing model type";
-
-        if (model.ValueProperties.ContainsKey(propertyName))
-            return "value property";
-
-        if (model.RelationProperties.ContainsKey(propertyName))
-            return "relation property";
-
-        return null;
     }
 
     private static IDLOptionFailure CreateRelationPropertyFailure(
@@ -4358,7 +4323,8 @@ public static partial class MetadataFactory
     {
         var originalPropertyName = propertyName;
         var i = 2;
-        while (GetRelationPropertyNameConflict(model, propertyName) is not null)
+        var names = new RelationPropertyNames(model);
+        while (names.Conflict(propertyName, relationPart.Type) is not null)
         {
             propertyName = $"{originalPropertyName}_{i++}";
         }
