@@ -8,9 +8,6 @@
 		<!-- Keep analyzer warnings visible without claiming package-level AOT compatibility yet. -->
 		<EnableTrimAnalyzer>true</EnableTrimAnalyzer>
 		<EnableAotAnalyzer>true</EnableAotAnalyzer>
-
-		<!-- Target for manually including analyzer payload further down -->
-		<TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);IncludeReferenceAssemblies</TargetsForTfmSpecificContentInPackage>
 	</PropertyGroup>
 
 	<ItemGroup>
@@ -45,7 +42,6 @@
 		<PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
 		<PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" />
 		<PackageReference Include="ThrowAway" />
-		<PackageReference Include="System.Linq.AsyncEnumerable" Condition="'$(TargetFramework)' == 'net8.0' Or '$(TargetFramework)' == 'net9.0'" />
 
 		<!-- Build/Dev time packages -->
 		<PackageReference Include="Microsoft.SourceLink.GitHub">
@@ -62,20 +58,10 @@
 		<Analyzer Include="@(_ThrowAwayPackageVersion->'$(NuGetPackageRoot)\throwaway\%(ResolvedVersion)\lib\netstandard2.0\ThrowAway.dll')" />
 	</ItemGroup>
 
-	<!-- This target manually places the analyzer payload into the package -->
-	<Target Name="IncludeReferenceAssemblies">
-		<ItemGroup>
-			<!-- The Generator itself placed in analyzers -->
-			<TfmSpecificPackageFile Include="$(DLGeneratorsProjectDir)\bin\$(Configuration)\netstandard2.0\DataLinq.Generators.dll" Condition="'$(TargetFramework)' == 'net8.0'">
-				<PackagePath>analyzers/dotnet/cs/DataLinq.Generators.dll</PackagePath>
-			</TfmSpecificPackageFile>
-			<TfmSpecificPackageFile Include="$(DLGeneratorsProjectDir)\bin\$(Configuration)\netstandard2.0\DataLinq.Generators.deps.json" Condition="'$(TargetFramework)' == 'net8.0'">
-				<PackagePath>analyzers/dotnet/cs/DataLinq.Generators.deps.json</PackagePath>
-			</TfmSpecificPackageFile>
-			<TfmSpecificPackageFile Include="$(DLGeneratorsProjectDir)\bin\$(Configuration)\netstandard2.0\ThrowAway.dll" Condition="'$(TargetFramework)' == 'net8.0'">
-				<PackagePath>analyzers/dotnet/cs/ThrowAway.dll</PackagePath>
-			</TfmSpecificPackageFile>
-		</ItemGroup>
-	</Target>
-
+	<!-- Pack the generator once, independently of the runtime target frameworks. -->
+	<ItemGroup>
+		<None Include="$(DLGeneratorsProjectDir)bin\$(Configuration)\netstandard2.0\DataLinq.Generators.dll" Pack="true" PackagePath="analyzers/dotnet/cs/" />
+		<None Include="$(DLGeneratorsProjectDir)bin\$(Configuration)\netstandard2.0\DataLinq.Generators.deps.json" Pack="true" PackagePath="analyzers/dotnet/cs/" />
+		<None Include="$(DLGeneratorsProjectDir)bin\$(Configuration)\netstandard2.0\ThrowAway.dll" Pack="true" PackagePath="analyzers/dotnet/cs/" />
+	</ItemGroup>
 </Project>

@@ -9,7 +9,7 @@
             "type": "coreclr",
             "request": "launch",
             "preLaunchTask": "build",
-            "program": "${workspaceFolder}/src/DataLinq/bin/Debug/net8.0/DataLinq.dll",
+            "program": "${workspaceFolder}/src/DataLinq/bin/Debug/net10.0/DataLinq.dll",
             "args": [],
             "cwd": "${workspaceFolder}/src/DataLinq",
             "console": "internalConsole",

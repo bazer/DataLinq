@@ -22,8 +22,8 @@ public class CompatibilitySizeReportTests
         await Assert.That(TargetSnapshot(targets)).IsEqualTo(
             "native-aot|NativeAot|SQLite|Native AOT smoke|src\\DataLinq.AotSmoke\\DataLinq.AotSmoke.csproj|net10.0|True|False|DataLinq.AotSmoke|\n" +
             "trimmed|Trimmed|SQLite|Trimmed smoke|src\\DataLinq.TrimSmoke\\DataLinq.TrimSmoke.csproj|net10.0|True|False|DataLinq.TrimSmoke|\n" +
-            "wasm|Wasm|SQLite|Blazor WebAssembly no-AOT smoke|src\\DataLinq.BlazorWasm\\DataLinq.BlazorWasm.csproj|net10.0|False|True|DataLinq.BlazorWasm|RunAOTCompilation=false\n" +
-            "wasm-aot|WasmAot|SQLite|Blazor WebAssembly AOT smoke|src\\DataLinq.BlazorWasm\\DataLinq.BlazorWasm.csproj|net10.0|False|True|DataLinq.BlazorWasm|RunAOTCompilation=true");
+            "wasm|Wasm|SQLite|Blazor WebAssembly no-AOT smoke|src\\DataLinq.BlazorWasm\\DataLinq.BlazorWasm.csproj|net11.0|False|True|DataLinq.BlazorWasm|RunAOTCompilation=false\n" +
+            "wasm-aot|WasmAot|SQLite|Blazor WebAssembly AOT smoke|src\\DataLinq.BlazorWasm\\DataLinq.BlazorWasm.csproj|net11.0|False|True|DataLinq.BlazorWasm|RunAOTCompilation=true");
     }
 
     [Test]
@@ -44,12 +44,12 @@ public class CompatibilitySizeReportTests
         await Assert.That(TargetSnapshot(targets)).IsEqualTo(
             "sqlite-native-aot|NativeAot|SQLite|SQLite Native AOT smoke|src\\DataLinq.AotSmoke\\DataLinq.AotSmoke.csproj|net10.0|True|False|DataLinq.AotSmoke|\n" +
             "sqlite-trimmed|Trimmed|SQLite|SQLite trimmed smoke|src\\DataLinq.TrimSmoke\\DataLinq.TrimSmoke.csproj|net10.0|True|False|DataLinq.TrimSmoke|\n" +
-            "sqlite-wasm-no-aot|Wasm|SQLite|SQLite WebAssembly no-AOT smoke|src\\DataLinq.BlazorWasm\\DataLinq.BlazorWasm.csproj|net10.0|False|True|DataLinq.BlazorWasm|RunAOTCompilation=false\n" +
-            "sqlite-wasm-aot|WasmAot|SQLite|SQLite WebAssembly AOT smoke|src\\DataLinq.BlazorWasm\\DataLinq.BlazorWasm.csproj|net10.0|False|True|DataLinq.BlazorWasm|RunAOTCompilation=true\n" +
+            "sqlite-wasm-no-aot|Wasm|SQLite|SQLite WebAssembly no-AOT smoke|src\\DataLinq.BlazorWasm\\DataLinq.BlazorWasm.csproj|net11.0|False|True|DataLinq.BlazorWasm|RunAOTCompilation=false\n" +
+            "sqlite-wasm-aot|WasmAot|SQLite|SQLite WebAssembly AOT smoke|src\\DataLinq.BlazorWasm\\DataLinq.BlazorWasm.csproj|net11.0|False|True|DataLinq.BlazorWasm|RunAOTCompilation=true\n" +
             "memory-native-aot|NativeAot|Memory|Memory Native AOT smoke|src\\DataLinq.Memory.AotSmoke\\DataLinq.Memory.AotSmoke.csproj|net10.0|True|False|DataLinq.Memory.AotSmoke|\n" +
             "memory-trimmed|Trimmed|Memory|Memory trimmed smoke|src\\DataLinq.Memory.TrimSmoke\\DataLinq.Memory.TrimSmoke.csproj|net10.0|True|False|DataLinq.Memory.TrimSmoke|\n" +
-            "memory-wasm-no-aot|Wasm|Memory|Memory WebAssembly no-AOT smoke|src\\DataLinq.Memory.BlazorWasm\\DataLinq.Memory.BlazorWasm.csproj|net10.0|False|True|DataLinq.Memory.BlazorWasm|RunAOTCompilation=false\n" +
-            "memory-wasm-aot|WasmAot|Memory|Memory WebAssembly AOT smoke|src\\DataLinq.Memory.BlazorWasm\\DataLinq.Memory.BlazorWasm.csproj|net10.0|False|True|DataLinq.Memory.BlazorWasm|RunAOTCompilation=true");
+            "memory-wasm-no-aot|Wasm|Memory|Memory WebAssembly no-AOT smoke|src\\DataLinq.Memory.BlazorWasm\\DataLinq.Memory.BlazorWasm.csproj|net11.0|False|True|DataLinq.Memory.BlazorWasm|RunAOTCompilation=false\n" +
+            "memory-wasm-aot|WasmAot|Memory|Memory WebAssembly AOT smoke|src\\DataLinq.Memory.BlazorWasm\\DataLinq.Memory.BlazorWasm.csproj|net11.0|False|True|DataLinq.Memory.BlazorWasm|RunAOTCompilation=true");
         await Assert.That(targets.Count(static target => target.ProjectRelativePath.EndsWith("BlazorWasm.csproj", StringComparison.Ordinal)))
             .IsEqualTo(4);
     }

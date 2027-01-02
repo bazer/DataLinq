@@ -48,11 +48,7 @@ public partial class ImmutableForeignKey<T, TKey>(TKey foreignKey, IDataSourceAc
     private object clearGeneration = new();
     private readonly SemaphoreSlim loadSlot = new(1, 1);
 
-#if NET9_0_OR_GREATER
     protected readonly Lock loadLock = new();
-#else
-    protected readonly object loadLock = new();
-#endif
 
     protected TableCache GetTableCache() => GetTableCache(GetDataSource());
     protected TableCache GetTableCache(IDataSourceAccess source) => source.Provider.GetTableCache(property.RelationPart.GetOtherSide().ColumnIndex.Table);

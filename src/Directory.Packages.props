@@ -1,37 +1,37 @@
 <Project>
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <!-- Match application dependencies on the LTS target to avoid NuGet downgrades. -->
+    <DataLinqMicrosoftVersion Condition="'$(TargetFramework)' == 'net10.0'">10.0.16</DataLinqMicrosoftVersion>
+    <DataLinqMicrosoftVersion Condition="'$(TargetFramework)' != 'net10.0'">11.0.1</DataLinqMicrosoftVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="BenchmarkDotNet" Version="0.15.8" />
     <PackageVersion Include="Bogus" Version="35.6.5" />
-    <PackageVersion Include="coverlet.collector" Version="10.0.1" />
-    <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="5.9.0" />
-    <!-- Intentionally pinned for compatibility with older Visual Studio/Roslyn hosts. -->
+    <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="5.13.0" />
+    <!-- Keep the generator and its tests on the oldest supported compiler host.
+         The Tools source parser runs in the application and can use current Roslyn. -->
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
-    <PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly" Version="10.0.16" />
-    <PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" Version="10.0.16" />
-    <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.11" />
+    <PackageVersion Update="Microsoft.CodeAnalysis.CSharp" Version="5.13.0" Condition="'$(MSBuildProjectName)' == 'DataLinq.Tools'" />
+    <PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Data.Sqlite" Version="$(DataLinqMicrosoftVersion)" />
     <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
-    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.11" />
-    <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.11" />
-    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.11" />
-    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="10.0.11" />
-    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.11" />
-    <PackageVersion Include="Microsoft.Extensions.Configuration.Abstractions" Version="10.0.11" />
-    <PackageVersion Include="Microsoft.Extensions.Configuration" Version="10.0.11" />
-    <PackageVersion Include="Microsoft.Extensions.Logging.Debug" Version="10.0.11" />
-    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.9.0" />
-    <PackageVersion Include="Microsoft.Playwright" Version="1.62.0" />
-    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="10.0.400" />
-    <PackageVersion Include="MinVer" Version="7.0.0" />
-    <PackageVersion Include="MySqlConnector" Version="2.6.2" />
-    <PackageVersion Include="Serilog.Extensions.Logging" Version="10.0.0" />
-    <PackageVersion Include="Serilog.Sinks.File" Version="7.0.0" />
-    <PackageVersion Include="Spectre.Console" Version="0.57.2" />
-    <PackageVersion Include="System.CommandLine" Version="2.0.11" />
-    <PackageVersion Include="System.Linq.AsyncEnumerable" Version="10.0.12" />
-    <PackageVersion Include="TUnit" Version="1.65.38" />
+    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="$(DataLinqMicrosoftVersion)" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="$(DataLinqMicrosoftVersion)" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="$(DataLinqMicrosoftVersion)" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="$(DataLinqMicrosoftVersion)" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="$(DataLinqMicrosoftVersion)" />
+    <PackageVersion Include="Microsoft.Extensions.Configuration.Abstractions" Version="$(DataLinqMicrosoftVersion)" />
+    <PackageVersion Include="Microsoft.Extensions.Configuration" Version="$(DataLinqMicrosoftVersion)" />
+    <PackageVersion Include="Microsoft.Playwright" Version="1.66.1" />
+    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="11.0.101" />
+    <PackageVersion Include="MinVer" Version="8.0.0" />
+    <PackageVersion Include="MySqlConnector" Version="3.1.1" />
+    <PackageVersion Include="Spectre.Console" Version="0.58.0" />
+    <PackageVersion Include="System.CommandLine" Version="3.0.1" />
+    <!-- TUnit 1.76+ invokes empty provider sources with no arguments. Keep zero-skip shard counts (#269). -->
+    <PackageVersion Include="TUnit" Version="1.75.0" />
     <PackageVersion Include="ThrowAway" Version="0.3.1" />
   </ItemGroup>
   <ItemGroup>
