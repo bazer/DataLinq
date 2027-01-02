@@ -3,6 +3,7 @@ using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Text;
 
 namespace DataLinq.Core.Factories.Models;
 
@@ -21,7 +22,25 @@ internal static class FileConstantValidation
             var current = node.SyntaxTree == model.SyntaxTree ? model : model.Compilation.GetSemanticModel(node.SyntaxTree);
             if (DependsOnConditionalSource(current, node))
                 return $"Conditional compilation affects '{node}' in {node.SyntaxTree.FilePath}.";
-            if (current.GetDiagnostics(node.Span).FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error) is { } error)
+            var span = node.Span;
+            if (node is EnumMemberDeclarationSyntax { EqualsValue: null, Parent: EnumDeclarationSyntax enumeration } member)
+            {
+                // Implicit values depend on the last initializer and the number
+                // of intervening members. Check that range once, including gaps
+                // where a disabled branch could insert another member.
+                var index = enumeration.Members.IndexOf(member);
+                while (index > 0 && enumeration.Members[index].EqualsValue == null)
+                    index--;
+                var first = enumeration.Members[index];
+                var start = first.EqualsValue == null ? enumeration.OpenBraceToken.Span.End : first.SpanStart;
+                span = TextSpan.FromBounds(start, member.Span.End);
+                if (enumeration.ContainsDirectives && enumeration.DescendantTrivia(span).Any(t =>
+                    t.IsKind(SyntaxKind.IfDirectiveTrivia) || t.IsKind(SyntaxKind.EndIfDirectiveTrivia)))
+                    return $"Conditional compilation affects '{member}' in {node.SyntaxTree.FilePath}.";
+                if (first.EqualsValue != null)
+                    pending.Push(first);
+            }
+            if (current.GetDiagnostics(span).FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error) is { } error)
                 return error.ToString();
 
             foreach (var name in node.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>())

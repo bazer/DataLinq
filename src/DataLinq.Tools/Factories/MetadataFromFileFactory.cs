@@ -175,7 +175,7 @@ public class MetadataFromFileFactory
 
                 var model = GetModel(syntax.SyntaxTree);
                 var value = FileTypeDeclarations.Resolve(model, syntax);
-                if (value != null)
+                if (value != null && FileTypeDeclarations.HasExpression(model, syntax))
                 {
                     value.SourceDeclaration = syntax.ToString();
                     options.TypeDeclarations?.Record(model, syntax, value);

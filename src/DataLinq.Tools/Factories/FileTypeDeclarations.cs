@@ -34,6 +34,29 @@ internal sealed class FileTypeDeclarations
             ? TypeAttributeConstantResolver.Resolve(attribute) : null;
     }
 
+    // Constructor binding is needed for named arguments and suffixed numbers
+    // even when regeneration should still take the live schema's literals.
+    internal static bool HasExpression(SemanticModel model, AttributeSyntax syntax)
+    {
+        foreach (var argument in syntax.ArgumentList!.Arguments)
+        {
+            if (argument.Expression is LiteralExpressionSyntax)
+                continue;
+
+            if (argument.Expression is MemberAccessExpressionSyntax member &&
+                member.Expression.ToString() is "DatabaseType" or "DataLinq.DatabaseType" or "global::DataLinq.DatabaseType" &&
+                model.GetSymbolInfo(member).Symbol is IFieldSymbol field &&
+                SymbolEqualityComparer.Default.Equals(field.ContainingType,
+                    model.Compilation.GetTypeByMetadataName(typeof(DatabaseType).FullName!)) &&
+                !member.Expression.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>()
+                    .Any(name => model.GetAliasInfo(name) is { DeclaringSyntaxReferences.Length: > 0 }))
+                continue;
+
+            return true;
+        }
+        return false;
+    }
+
     // Rebind against the exact replacement set. A partial class or imported helper
     // can survive in a separate file, while a declaration in a write target can vanish.
     internal IDLOptionFailure? Validate(DatabaseDefinition source, DatabaseDefinition merged,

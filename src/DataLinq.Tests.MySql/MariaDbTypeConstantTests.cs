@@ -75,6 +75,18 @@ public class MariaDbTypeConstantTests
                     File.WriteAllText(Path.Combine(directory, file.path), file.contents);
                 model = new MetadataFromFileFactory(new()).ReadFiles("Records", [directory]).ValueOrException().Single();
             }
+
+            // Reordered literal arguments still follow the live column on regeneration.
+            var entry = Path.Combine(directory, "Entry.cs");
+            File.WriteAllText(entry, File.ReadAllText(entry).Replace(
+                "Type(DatabaseType.MariaDB, \"varchar\", Limits.Length)",
+                "Type(length: 1000, name: \"varchar\", databaseType: DatabaseType.MariaDB)"));
+            model = new MetadataFromFileFactory(new()).ReadFiles("Records", [directory]).ValueOrException().Single();
+            var updated = new MetadataTransformer(new()).TransformDatabaseSnapshot(model, changed);
+            foreach (var file in new ModelFileFactory(new()).CreateModelFiles(updated))
+                File.WriteAllText(Path.Combine(directory, file.path), file.contents);
+            var regenerated = new MetadataFromFileFactory(new()).ReadFiles("Records", [directory]).ValueOrException().Single();
+            await Assert.That(SchemaComparer.Compare(regenerated, changed, DatabaseType.MariaDB)).IsEmpty();
         }
         finally
         {

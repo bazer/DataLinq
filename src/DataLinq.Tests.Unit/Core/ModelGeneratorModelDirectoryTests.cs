@@ -33,7 +33,7 @@ public class ModelGeneratorModelDirectoryTests
         File.WriteAllText(Path.Combine(fixture.BasePath, "App.csproj"), "<Project />");
         File.WriteAllText(Path.Combine(fixture.BasePath, "Limits.cs"),
             "namespace DataLinq.Tests.GeneratedModels; public abstract partial class Account { const int Max = 500 * 2; }");
-        const string expression = "Type(DatabaseType.SQLite, \"VARCHAR\", Max)";
+        const string expression = "Type(length: Max, name: \"VARCHAR\", databaseType: DatabaseType.SQLite)";
         const string other = "Type(DatabaseType.MariaDB, \"varchar\", Max + 1)";
         var initial = File.ReadAllText(path);
         var textType = CSharpSyntaxTree.ParseText(initial).GetRoot().DescendantNodes().OfType<PropertyDeclarationSyntax>()
@@ -51,6 +51,25 @@ public class ModelGeneratorModelDirectoryTests
         }
         ThrowIfFailed(fixture.Generate(false, true));
         await Assert.That(File.ReadAllText(path)).DoesNotContain("Max");
+    }
+
+    [Test]
+    [NotInParallel]
+    [Arguments("length: 1000, name: \"VARCHAR\", databaseType: DatabaseType.SQLite")]
+    [Arguments("DatabaseType.SQLite, \"VARCHAR\", 1000UL")]
+    [Arguments("global::DataLinq.DatabaseType.SQLite, \"VARCHAR\", 1000U, 2U")]
+    public async Task TypeConstants_SemanticallyBoundLiteralsFollowSchema(string arguments)
+    {
+        using var fixture = ModelGeneratorFixture.Create();
+        ThrowIfFailed(fixture.Generate(false));
+        var path = Path.Combine(fixture.ModelDirectory, "Account.cs");
+        var initial = File.ReadAllText(path);
+        var textType = CSharpSyntaxTree.ParseText(initial).GetRoot().DescendantNodes().OfType<PropertyDeclarationSyntax>()
+            .Single(p => p.Identifier.ValueText == "DisplayName").AttributeLists.SelectMany(list => list.Attributes)
+            .Single(a => a.Name.ToString() == "Type");
+        File.WriteAllText(path, initial.Replace(textType.ToString(), $"Type({arguments})"));
+        ThrowIfFailed(fixture.Generate(true, true));
+        await Assert.That(File.ReadAllText(path)).IsEqualTo(initial);
     }
 
     [Test]

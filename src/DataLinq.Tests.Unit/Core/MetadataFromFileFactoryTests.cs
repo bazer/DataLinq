@@ -17,6 +17,52 @@ namespace DataLinq.Tests.Unit.Core;
 public class MetadataFromFileFactoryTests
 {
     [Test]
+    public async Task ReadFiles_FromDirectory_ReturnsExpectedDatabaseDefinition()
+    {
+        using var fixture = new MetadataFromFileFactoryFixture();
+        var factory = new MetadataFromFileFactory(new MetadataFromFileFactoryOptions());
+
+        var databaseDefinitions = factory.ReadFiles(
+            fixture.DatabaseNameFromAttribute,
+            [fixture.TempDirectory]).ValueOrException();
+
+        await Assert.That(databaseDefinitions.Count).IsEqualTo(1);
+        await Assert.That(databaseDefinitions[0].DbName).IsEqualTo(fixture.DatabaseNameFromAttribute);
+        await Assert.That(databaseDefinitions[0].TableModels.Length).IsEqualTo(2);
+        await Assert.That(databaseDefinitions[0].TableModels.First(x => x.Table.DbName == "users_file").Model.CsType.Name)
+            .IsEqualTo("UserModelFromFile");
+    }
+
+    [Test]
+    [Arguments("A = 999L, B")]
+    [Arguments("A = Limits.Bad, Mid, B")]
+    [Arguments("\n#if CUSTOM\nA = 333,\n#else\nA = 999,\n#endif\nB")]
+    [Arguments("A = 999,\n#if CUSTOM\nMid,\n#endif\nB")]
+    [Arguments("\n#if CUSTOM\nA,\n#endif\nB")]
+    public async Task TypeConstants_ImplicitEnumChecksPredecessors(string members)
+    {
+        using var fixture = new ExternalEnumProjectFixture();
+        fixture.UseType("DatabaseType.MariaDB, \"varchar\", (int)Num.B");
+        File.WriteAllText(Path.Combine(fixture.ModelDirectory, "Num.cs"), $"namespace ExternalEnumProject; enum Num {{ {members} }}");
+        var result = new MetadataFromFileFactory(new()).ReadFiles("ExternalEnumDb", [fixture.ModelDirectory]);
+        await Assert.That(result.HasFailed).IsTrue();
+        await Assert.That(result.Failure.Value.Message).Contains("ExternalEnumRow.Reference");
+    }
+
+    [Test]
+    public async Task TypeConstants_ImplicitEnumStopsAtLastInitializer()
+    {
+        using var fixture = new ExternalEnumProjectFixture();
+        fixture.UseType("DatabaseType.MariaDB, \"varchar\", (int)Num.B");
+        File.WriteAllText(Path.Combine(fixture.ModelDirectory, "Num.cs"), """
+            namespace ExternalEnumProject;
+            enum Num { Bad = 999L, A = 998, Mid, B, Unrelated = 123L }
+            """);
+        var type = fixture.Read().TableModels.Single().Table.Columns.Single(c => c.DbName == "reference").DbTypes.Single();
+        await Assert.That(type.Length).IsEqualTo((ulong?)1000);
+    }
+
+    [Test]
     [Arguments("using Which = First.Width;", "using Which = Second.Width;", "Which.Value")]
     [Arguments("using First;", "using Second;", "Width.Value")]
     [Arguments("using static First.Width;", "using static Second.Width;", "Value")]
@@ -158,23 +204,6 @@ public class MetadataFromFileFactoryTests
         var issue = DataLinqDiagnosticIssue.FromFailure(result.Failure).Single();
         await Assert.That(issue.Message).Contains("ExternalEnumRow.Reference");
         await Assert.That(issue.SourceLocation!.Value.File.FullPath).IsEqualTo(Path.Combine(fixture.ModelDirectory, "ExternalEnumRow.cs"));
-    }
-
-    [Test]
-    public async Task ReadFiles_FromDirectory_ReturnsExpectedDatabaseDefinition()
-    {
-        using var fixture = new MetadataFromFileFactoryFixture();
-        var factory = new MetadataFromFileFactory(new MetadataFromFileFactoryOptions());
-
-        var databaseDefinitions = factory.ReadFiles(
-            fixture.DatabaseNameFromAttribute,
-            [fixture.TempDirectory]).ValueOrException();
-
-        await Assert.That(databaseDefinitions.Count).IsEqualTo(1);
-        await Assert.That(databaseDefinitions[0].DbName).IsEqualTo(fixture.DatabaseNameFromAttribute);
-        await Assert.That(databaseDefinitions[0].TableModels.Length).IsEqualTo(2);
-        await Assert.That(databaseDefinitions[0].TableModels.First(x => x.Table.DbName == "users_file").Model.CsType.Name)
-            .IsEqualTo("UserModelFromFile");
     }
 
     [Test]

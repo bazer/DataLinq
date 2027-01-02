@@ -164,7 +164,7 @@ public static class ColumnLimits
 public abstract string Reference { get; }
 ```
 
-SQL generation and database creation use `VARCHAR(1000)`. Validation and diff compare that value with the live column. Changing only the helper takes effect on the next read. Regenerating models retains the expression for the mapped table, column and provider even if the database length changes. `--overwrite-types` controls C# property types. `--fresh` ignores existing source and emits schema-derived literals.
+SQL generation and database creation use `VARCHAR(1000)`. Validation and diff compare that value with the live column. Changing only the helper takes effect on the next read. Regenerating models retains the expression for the mapped table, column and provider even if the database length changes. Literal values follow the live schema, including named arguments such as `length: 1000` and suffixed numbers such as `1000UL`. `--overwrite-types` controls C# property types. `--fresh` ignores existing source and emits schema-derived literals.
 
 The reader looks for the nearest enclosing `.csproj` and scans C# source under that directory for constants, enums and global imports. It skips nested projects, `bin`, `obj` and linked directories during that scan. Only the supplied model files participate in model discovery and the extra files never become write targets. No project build or consumer assembly is required.
 
