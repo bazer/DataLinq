@@ -4,6 +4,7 @@ using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
 using System.Text;
+using DataLinq.Attributes;
 using DataLinq.ErrorHandling;
 using DataLinq.Metadata;
 using Microsoft.CodeAnalysis;
@@ -26,17 +27,17 @@ public class MetadataFromFileFactoryOptions
 {
     public Encoding FileEncoding { get; set; } = new UTF8Encoding(false);
     public bool RemoveInterfacePrefix { get; set; } = true;
+    internal FileTypeDeclarations? TypeDeclarations { get; set; }
     public bool IncludeExternalProjectEnums { get; set; } = true;
 }
 
 public class MetadataFromFileFactory
 {
-    // The core library lets Roslyn check built-in constants and Nullable<T> without
-    // loading the consumer's project. Bundled hosts may have no assembly path.
+    // Never load consumer binaries. Bundled hosts may have no assembly paths.
     private static readonly Lazy<MetadataReference[]> CoreReferences = new(() =>
-        File.Exists(typeof(object).Assembly.Location)
-            ? [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)]
-            : []);
+        new[] { typeof(object).Assembly, System.Reflection.Assembly.Load("System.Runtime"), typeof(TypeAttribute).Assembly }
+            .Select(a => a.Location).Where(File.Exists).Distinct()
+            .Select(path => MetadataReference.CreateFromFile(path)).ToArray());
 
     private readonly MetadataFromFileFactoryOptions options;
     public Action<string>? Log { get; }
@@ -53,7 +54,8 @@ public class MetadataFromFileFactory
         var failures = new List<IDLOptionFailure>();
         var parsedFilePaths = new HashSet<string>(GetFilePathComparer());
 
-        foreach (var path in srcPaths)
+        var paths = srcPaths.ToArray();
+        foreach (var path in paths)
         {
             try
             {
@@ -115,17 +117,26 @@ public class MetadataFromFileFactory
         if (trees.Count == 0 && failures.Count != 0)
             return FailIfNeeded(failures);
 
-        var externalEnumTrees = options.IncludeExternalProjectEnums
-            ? ReadExternalProjectEnumSyntaxTrees(srcPaths, parsedFilePaths).ToList()
+        var externalTrees = options.IncludeExternalProjectEnums
+            ? ReadExternalProjectSyntaxTrees(paths, parsedFilePaths).ToList()
             : [];
 
         // A file containing only a global using will disappear from both declaration lists.
-        // External enum context is not part of the supplied model files.
-        var globalAliases = trees.SelectMany(tree => tree.GetCompilationUnitRoot().Usings)
+        var globalAliases = trees.Concat(externalTrees).SelectMany(tree => tree.GetCompilationUnitRoot().Usings)
             .Where(directive => directive.GlobalKeyword.IsKind(SyntaxKind.GlobalKeyword) && directive.Alias != null)
             .ToArray();
-        // Bind aliases, enum declarations and member defaults only when needed.
-        var declarations = new Lazy<CSharpCompilation>(() => CSharpCompilation.Create("ModelFiles", trees, CoreReferences.Value));
+        // Bind only when a caller needs semantic information. Reuse models
+        // across properties in one source tree, and discard them after this read.
+        var declarations = new Lazy<CSharpCompilation>(() => CSharpCompilation.Create("ModelFiles", trees.Concat(externalTrees), CoreReferences.Value,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)));
+        var semanticModels = new Dictionary<SyntaxTree, SemanticModel>();
+        SemanticModel GetModel(SyntaxTree tree)
+        {
+            if (!semanticModels.TryGetValue(tree, out var model))
+                semanticModels[tree] = model = declarations.Value.GetSemanticModel(tree);
+            return model;
+        }
+
         var modelSyntaxes = trees
             .Where(x => x.HasCompilationUnitRoot)
             .SelectMany(x => x.GetCompilationUnitRoot().DescendantNodes().OfType<TypeDeclarationSyntax>()
@@ -133,17 +144,38 @@ public class MetadataFromFileFactory
                     SyntaxParser.IsModelInterface(baseType.Type)) == true))
             .ToImmutableArray();
         var enumSyntaxes = trees
-            .Concat(externalEnumTrees)
+            .Concat(externalTrees)
             .Where(x => x.HasCompilationUnitRoot)
             .SelectMany(x => x.GetCompilationUnitRoot().DescendantNodes().OfType<EnumDeclarationSyntax>())
             .ToImmutableArray();
+
+        // A source type or alias called DatabaseType may supply a different
+        // provider even when the member name looks like a built-in value.
+        var providerShadow = new Lazy<bool>(() => trees.Concat(externalTrees).Any(tree =>
+            tree.GetRoot().DescendantNodes().OfType<BaseTypeDeclarationSyntax>()
+                .Any(type => type.Identifier.ValueText == nameof(DatabaseType))));
 
         var factory = new MetadataFromModelsFactory(new MetadataFromInterfacesFactoryOptions
         {
             RemoveInterfacePrefix = options.RemoveInterfacePrefix,
             FileEncoding = options.FileEncoding,
             ResolveFileProperty = (property, type) => ResolveFileProperty(property, type, globalAliases, enumSyntaxes, declarations),
-            GetFileSemanticModel = tree => declarations.Value.GetSemanticModel(tree),
+            GetFileSemanticModel = GetModel,
+            TypeAttributeResolver = syntax =>
+            {
+                if (SyntaxParser.TryReadLiteralType(syntax) is { } literal &&
+                    !NeedsProviderBinding(syntax, globalAliases, providerShadow))
+                    return literal;
+
+                var model = GetModel(syntax.SyntaxTree);
+                var value = FileTypeDeclarations.Resolve(model, syntax);
+                if (value != null)
+                {
+                    value.SourceDeclaration = syntax.ToString();
+                    options.TypeDeclarations?.Record(model, syntax, value);
+                }
+                return value;
+            },
             AllowMissingTableModels = true
         }, Log);
 
@@ -159,6 +191,24 @@ public class MetadataFromFileFactory
         return models;
         //return ReadSyntaxTrees(modelSyntaxes);
     });
+
+    private static bool NeedsProviderBinding(AttributeSyntax syntax, UsingDirectiveSyntax[] globals, Lazy<bool> providerShadow)
+    {
+        if (syntax.ArgumentList?.Arguments.FirstOrDefault()?.Expression is not MemberAccessExpressionSyntax member ||
+            member.Expression.ToString().StartsWith("global::", StringComparison.Ordinal))
+            return false;
+
+        var receiver = member.Expression.GetFirstToken().ValueText;
+        if (receiver == nameof(DatabaseType) && providerShadow.Value)
+            return true;
+
+        return globals.Concat(syntax.Ancestors().SelectMany(scope => scope switch
+        {
+            BaseNamespaceDeclarationSyntax ns => ns.Usings.AsEnumerable(),
+            CompilationUnitSyntax unit => unit.Usings.AsEnumerable(),
+            _ => Enumerable.Empty<UsingDirectiveSyntax>()
+        })).Any(u => u.Alias?.Name.Identifier.ValueText == receiver);
+    }
 
     private static Option<CsTypeDeclaration, IDLOptionFailure> ResolveFileProperty(
         PropertyDeclarationSyntax property, CsTypeDeclaration type, UsingDirectiveSyntax[] globalAliases,
@@ -328,7 +378,7 @@ public class MetadataFromFileFactory
         _ => false
     };
 
-    private IEnumerable<SyntaxTree> ReadExternalProjectEnumSyntaxTrees(
+    private IEnumerable<SyntaxTree> ReadExternalProjectSyntaxTrees(
         IEnumerable<string> srcPaths,
         HashSet<string> parsedFilePaths)
     {
@@ -347,11 +397,13 @@ public class MetadataFromFileFactory
                 }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
                 {
-                    Log?.Invoke($"Warning: Could not read enum context file '{fullPath}': {exception.Message}");
+                    Log?.Invoke($"Warning: Could not read source context file '{fullPath}': {exception.Message}");
                     continue;
                 }
 
-                if (!sourceText.Contains("enum", StringComparison.Ordinal))
+                if (!sourceText.Contains("enum", StringComparison.Ordinal) &&
+                    !sourceText.Contains("const", StringComparison.Ordinal) &&
+                    !sourceText.Contains("global", StringComparison.Ordinal))
                     continue;
 
                 var syntaxTree = CSharpSyntaxTree.ParseText(
@@ -359,8 +411,10 @@ public class MetadataFromFileFactory
                     CSharpParseOptions.Default,
                     path: fullPath);
 
-                if (syntaxTree.HasCompilationUnitRoot &&
-                    syntaxTree.GetCompilationUnitRoot().DescendantNodes().OfType<EnumDeclarationSyntax>().Any())
+                var root = syntaxTree.GetCompilationUnitRoot();
+                if (root.Usings.Any(u => u.GlobalKeyword.IsKind(SyntaxKind.GlobalKeyword)) ||
+                    root.DescendantNodes().Any(node => node is EnumDeclarationSyntax ||
+                        node is FieldDeclarationSyntax field && field.Modifiers.Any(SyntaxKind.ConstKeyword)))
                 {
                     yield return syntaxTree;
                 }
@@ -395,26 +449,20 @@ public class MetadataFromFileFactory
 
     private static IEnumerable<FileInfo> EnumerateProjectSourceFiles(DirectoryInfo projectRoot)
     {
-        return projectRoot
-            .EnumerateFiles("*.cs", SearchOption.AllDirectories)
-            .Where(static file => !IsBuildOutputPath(file));
-    }
+        foreach (var file in projectRoot.EnumerateFiles("*.cs"))
+            yield return file;
 
-    private static bool IsBuildOutputPath(FileInfo file)
-    {
-        var directory = file.Directory;
-        while (directory != null)
+        foreach (var directory in projectRoot.EnumerateDirectories())
         {
             if (directory.Name.Equals("bin", StringComparison.OrdinalIgnoreCase) ||
-                directory.Name.Equals("obj", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
+                directory.Name.Equals("obj", StringComparison.OrdinalIgnoreCase) ||
+                directory.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
+                directory.EnumerateFiles("*.csproj").Any())
+                continue;
 
-            directory = directory.Parent;
+            foreach (var file in EnumerateProjectSourceFiles(directory))
+                yield return file;
         }
-
-        return false;
     }
 
     private static StringComparer GetFilePathComparer() =>

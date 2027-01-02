@@ -17,6 +17,90 @@ namespace DataLinq.Tests.Unit.Core;
 public class MetadataFromFileFactoryTests
 {
     [Test]
+    [Arguments("Limits.Provider, Limits.Name, Limits.Length")]
+    [Arguments("name: Limits.Name, length: Limits.Length, databaseType: Limits.Provider")]
+    [Arguments("DatabaseType.MariaDB, \"varchar\", 500 * 2")]
+    [Arguments("DatabaseType.MariaDB, \"varchar\", Local")]
+    [Arguments("DatabaseType.MariaDB, \"varchar\", (int)Size.Large")]
+    public async Task TypeConstants_SourceExpressionsReachSql(string arguments)
+    {
+        using var fixture = new ExternalEnumProjectFixture();
+        fixture.UseType(arguments);
+        var database = fixture.Read();
+        var sql = new SqlFromMariaDBFactory().GetCreateTables(database, false).ValueOrException().Text;
+        await Assert.That(sql).Contains("VARCHAR(1000)");
+        await Assert.That(database.TableModels.Length).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task TypeConstants_BindsShadowedProviderByValue()
+    {
+        using var fixture = new ExternalEnumProjectFixture();
+        fixture.UseType("DatabaseType.MariaDB, \"varchar\", 1000");
+        File.WriteAllText(Path.Combine(fixture.ModelDirectory, "Providers.cs"), """
+            namespace ExternalEnumProject;
+            static class DatabaseType { public const DataLinq.DatabaseType MariaDB = DataLinq.DatabaseType.MySQL; }
+            """);
+        var type = fixture.Read().TableModels.Single().Table.Columns.Single(c => c.DbName == "reference").DbTypes.Single();
+        await Assert.That(type.DatabaseType).IsEqualTo(DatabaseType.MySQL);
+    }
+
+    [Test]
+    public async Task TypeConstants_BindsOverloadsAndRefreshesExternalEdits()
+    {
+        using var fixture = new ExternalEnumProjectFixture();
+        fixture.UseType("Limits.Provider, Limits.Name, Limits.Length, Limits.Scale, Limits.Signed",
+            "Limits.Name, Limits.Length", "DatabaseType.MySQL, Limits.Name, Limits.Signed");
+        foreach (var size in new[] { 1000, 2000 })
+        {
+            fixture.WriteLimits(size.ToString());
+            var types = fixture.Read().TableModels.Single().Table.Columns.Single(c => c.DbName == "reference").DbTypes;
+            var maria = types.Single(t => t.DatabaseType == DatabaseType.MariaDB);
+            await Assert.That(maria.Length).IsEqualTo((ulong?)size);
+            await Assert.That(maria.Decimals).IsEqualTo((uint?)2);
+            await Assert.That(maria.Signed).IsFalse();
+            await Assert.That(types.Single(t => t.DatabaseType == DatabaseType.Default).Length).IsEqualTo((ulong?)size);
+            await Assert.That(types.Single(t => t.DatabaseType == DatabaseType.MySQL).Signed).IsFalse();
+        }
+    }
+
+    [Test]
+    [Arguments("1000L")]
+    [Arguments("\n#if CUSTOM\n1000\n#else\n500\n#endif\n")]
+    [Arguments("int.MaxValue + 1")]
+    [Arguments("Length")]
+    [Arguments("Missing.Value")]
+    [Arguments("Bad")]
+    public async Task TypeConstants_InvalidDependenciesFail(string initializer)
+    {
+        using var fixture = new ExternalEnumProjectFixture();
+        fixture.UseType("DatabaseType.MariaDB, Limits.Name, Limits.Length");
+        fixture.WriteLimits(initializer);
+        var result = new MetadataFromFileFactory(new()).ReadFiles("ExternalEnumDb", [fixture.ModelDirectory]);
+        await Assert.That(result.HasFailed).IsTrue();
+        var issue = DataLinqDiagnosticIssue.FromFailure(result.Failure).Single();
+        await Assert.That(issue.Message).Contains("ExternalEnumRow.Reference");
+        await Assert.That(issue.SourceLocation!.Value.File.FullPath).IsEqualTo(Path.Combine(fixture.ModelDirectory, "ExternalEnumRow.cs"));
+    }
+
+    [Test]
+    [Arguments("Other.MariaDB, \"varchar\", 1000")]
+    [Arguments("DatabaseType.MariaDB, Other.Name, 1000")]
+    [Arguments("DatabaseType.MariaDB, \"varchar\", -1")]
+    [Arguments("DatabaseType.MariaDB, \"varchar\", 1000.0")]
+    [Arguments("DatabaseType.MariaDB, \"varchar\", Width.Value")]
+    public async Task TypeConstants_RejectsMissingAmbiguousAndInvalidArguments(string arguments)
+    {
+        using var fixture = new ExternalEnumProjectFixture();
+        fixture.UseType(arguments);
+        var result = new MetadataFromFileFactory(new()).ReadFiles("ExternalEnumDb", [fixture.ModelDirectory]);
+        await Assert.That(result.HasFailed).IsTrue();
+        var issue = DataLinqDiagnosticIssue.FromFailure(result.Failure).Single();
+        await Assert.That(issue.Message).Contains("ExternalEnumRow.Reference");
+        await Assert.That(issue.SourceLocation!.Value.File.FullPath).IsEqualTo(Path.Combine(fixture.ModelDirectory, "ExternalEnumRow.cs"));
+    }
+
+    [Test]
     public async Task ReadFiles_FromDirectory_ReturnsExpectedDatabaseDefinition()
     {
         using var fixture = new MetadataFromFileFactoryFixture();
@@ -165,7 +249,7 @@ public class MetadataFromFileFactoryTests
         await Assert.That(statusProperty.EnumProperty!.Value.CsEnumValues.Select(x => x.value).ToArray())
             .IsEquivalentTo([1, 2]);
         await Assert.That(statusProperty.EnumProperty!.Value.DeclaredInModelFile).IsFalse();
-        await Assert.That(defaultAttribute.Value).IsEqualTo("ExternalStatus.Inactive");
+        await Assert.That(defaultAttribute.Value).IsEqualTo(2);
         await Assert.That(defaultAttribute.CodeExpression).IsEqualTo("ExternalStatus.Inactive");
     }
 
@@ -311,6 +395,48 @@ public abstract partial class OrderModelFromFile(IRowData rowData, IDataSourceAc
             File.WriteAllText(Path.Combine(ModelDirectory, "ExternalEnumDb.cs"), DbModelCode, Encoding.UTF8);
             File.WriteAllText(Path.Combine(ModelDirectory, "ExternalEnumRow.cs"), RowModelCode, Encoding.UTF8);
         }
+
+        public DatabaseDefinition Read() =>
+            new MetadataFromFileFactory(new()).ReadFiles("ExternalEnumDb", [ModelDirectory]).ValueOrException().Single();
+
+        public void UseType(params string[] arguments)
+        {
+            var attributes = string.Join(", ", arguments.Select(argument => $"Type({argument})"));
+            var row = RowModelCode.Replace("using DataLinq;", "using First; using Second; using DataLinq;")
+                .Replace("[Column(\"status\"), Default(ExternalStatus.Inactive)]", $"public const int Local = 1000; [Column(\"reference\"), {attributes}]")
+                .Replace("ExternalStatus Status", "string Reference");
+            File.WriteAllText(Path.Combine(ModelDirectory, "ExternalEnumRow.cs"), row);
+            WriteLimits("500 * 2");
+            foreach (var folder in new[] { "bin", "obj", "Nested" })
+            {
+                var directory = Directory.CreateDirectory(Path.Combine(ProjectDirectory, folder)).FullName;
+                if (folder == "Nested")
+                    File.WriteAllText(Path.Combine(directory, "Other.csproj"), "<Project />");
+                File.WriteAllText(Path.Combine(directory, "Other.cs"),
+                    "namespace ExternalEnumProject; static class Other { public const string Name = \"text\"; public const DataLinq.DatabaseType MariaDB = DataLinq.DatabaseType.SQLite; }");
+            }
+        }
+
+        public void WriteLimits(string expression) =>
+            File.WriteAllText(Path.Combine(ProjectDirectory, "Limits.cs"), $$"""
+                namespace ExternalEnumProject
+                {
+                    enum Size { Large = 1000 }
+                    static class Limits
+                    {
+                        public const DataLinq.DatabaseType Provider = DataLinq.DatabaseType.MariaDB;
+                        public const string Name = "var" + "char";
+                        public const int Length = {{expression}};
+                        public const int Bad = 1000L;
+                        public const uint Scale = 2;
+                        public const bool Signed = false;
+                        public static Missing Unrelated() => default;
+                    }
+                    class Ignored : ITableModel<ExternalEnumDb> { }
+                }
+                namespace First { static class Width { public const int Value = 1000; } }
+                namespace Second { static class Width { public const int Value = 2000; } }
+                """);
 
         private string ProjectDirectory { get; }
         public string ModelDirectory { get; }

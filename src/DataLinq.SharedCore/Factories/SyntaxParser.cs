@@ -4,10 +4,12 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Linq;
 using DataLinq.Attributes;
+using DataLinq.Core.Factories.Models;
 using DataLinq.ErrorHandling;
 using DataLinq.Extensions.Helpers;
 using DataLinq.Metadata;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using ThrowAway;
 using ThrowAway.Extensions;
@@ -1127,87 +1129,17 @@ public class SyntaxParser
             if (TypeAttributeResolver?.Invoke(attributeSyntax) is { } resolvedType)
                 return resolvedType;
 
-            Option<Attribute, IDLOptionFailure> FailInvalidTypeArgument(string argumentName, string value) =>
-                FailAttribute(attributeSyntax, DLFailureType.InvalidArgument, $"Invalid TypeAttribute {argumentName} value '{value}'");
+            if (GetFileSemanticModel == null && TryReadLiteralType(attributeSyntax) is { } literal)
+                return literal;
 
-            if (arguments.Count == 0)
-                return FailAttribute(attributeSyntax, DLFailureType.InvalidArgument, $"Attribute '{name}' have too few arguments");
-
-            string enumValue = arguments[0].Split('.').Last();
-            if (Enum.TryParse(enumValue, out DatabaseType dbType))
-            {
-                switch (arguments.Count)
-                {
-                    case 1: return FailAttribute(attributeSyntax, DLFailureType.InvalidArgument, $"Attribute '{name}' have too few arguments");
-                    case 2: return new TypeAttribute(dbType, arguments[1]);
-                    case 3:
-                        if (TryParseUlong(arguments[2], out ulong length))
-                            return new TypeAttribute(dbType, arguments[1], length);
-
-                        if (TryParseBool(arguments[2], out bool signed))
-                            return new TypeAttribute(dbType, arguments[1], signed);
-
-                        return FailInvalidTypeArgument("length or signed", arguments[2]);
-                    case 4:
-                        if (!TryParseUlong(arguments[2], out length))
-                            return FailInvalidTypeArgument("length", arguments[2]);
-
-                        if (TryParseUint(arguments[3], out uint decimals))
-                            return new TypeAttribute(dbType, arguments[1], length, decimals);
-
-                        if (TryParseBool(arguments[3], out signed))
-                            return new TypeAttribute(dbType, arguments[1], length, signed);
-
-                        return FailInvalidTypeArgument("decimals or signed", arguments[3]);
-                    case 5:
-                        if (!TryParseUlong(arguments[2], out length))
-                            return FailInvalidTypeArgument("length", arguments[2]);
-
-                        if (!TryParseUint(arguments[3], out decimals))
-                            return FailInvalidTypeArgument("decimals", arguments[3]);
-
-                        if (!TryParseBool(arguments[4], out signed))
-                            return FailInvalidTypeArgument("signed", arguments[4]);
-
-                        return new TypeAttribute(dbType, arguments[1], length, decimals, signed);
-                }
-            }
-            else
-            {
-                switch (arguments.Count)
-                {
-                    case 1: return new TypeAttribute(arguments[0]);
-                    case 2:
-                        if (TryParseUlong(arguments[1], out ulong length))
-                            return new TypeAttribute(arguments[0], length);
-
-                        if (TryParseBool(arguments[1], out bool signed))
-                            return new TypeAttribute(arguments[0], signed);
-
-                        return FailInvalidTypeArgument("length or signed", arguments[1]);
-                    case 3:
-                        if (!TryParseUlong(arguments[1], out length))
-                            return FailInvalidTypeArgument("length", arguments[1]);
-
-                        if (!TryParseBool(arguments[2], out signed))
-                            return FailInvalidTypeArgument("signed", arguments[2]);
-
-                        return new TypeAttribute(arguments[0], length, signed);
-                    case 4:
-                        if (!TryParseUlong(arguments[1], out length))
-                            return FailInvalidTypeArgument("length", arguments[1]);
-
-                        if (!TryParseUint(arguments[2], out uint decimals))
-                            return FailInvalidTypeArgument("decimals", arguments[2]);
-
-                        if (!TryParseBool(arguments[3], out signed))
-                            return FailInvalidTypeArgument("signed", arguments[3]);
-
-                        return new TypeAttribute(arguments[0], length, decimals, signed);
-                }
-            }
-
-            return FailAttribute(attributeSyntax, DLFailureType.NotImplemented, $"Attribute 'TypeAttribute' with {arguments.Count} arguments not implemented");
+            var property = attributeSyntax.FirstAncestorOrSelf<PropertyDeclarationSyntax>();
+            var owner = property?.FirstAncestorOrSelf<TypeDeclarationSyntax>()?.Identifier.ValueText;
+            var error = GetFileSemanticModel == null ? null :
+                FileConstantValidation.GetError(GetFileSemanticModel(attributeSyntax.SyntaxTree), attributeSyntax);
+            var reason = GetFileSemanticModel == null ? "Invalid TypeAttribute length or signed value or other constructor argument" :
+                "Cannot resolve [Type] constructor arguments as valid constants";
+            return FailAttribute(attributeSyntax, DLFailureType.InvalidArgument,
+                $"{reason} on '{owner}.{property?.Identifier.ValueText}' in '{attributeSyntax}'. {error}".TrimEnd());
         }
 
         if (name == "Interface")
@@ -1433,11 +1365,43 @@ public class SyntaxParser
     private static bool TryParseReferentialAction(string value, out ReferentialAction result) =>
         Enum.TryParse(value.Split('.').Last(), out result);
 
-    private static bool TryParseUlong(string value, out ulong result) =>
-        ulong.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out result);
+    // Keep the common generated form compilation-free. Do not treat arbitrary
+    // member names as providers or use unevaluated expression text as SQL.
+    internal static TypeAttribute? TryReadLiteralType(AttributeSyntax syntax)
+    {
+        if (syntax.ContainsDiagnostics || syntax.ArgumentList?.Arguments is not { Count: > 0 } args ||
+            args.Any(a => a.NameColon != null || a.NameEquals != null))
+            return null;
 
-    private static bool TryParseUint(string value, out uint result) =>
-        uint.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out result);
+        var provider = DatabaseType.Default;
+        var index = 0;
+        if (args[0].Expression is MemberAccessExpressionSyntax member &&
+            member.Expression.ToString() is "DatabaseType" or "DataLinq.DatabaseType" or "global::DataLinq.DatabaseType" &&
+            Enum.TryParse(member.Name.Identifier.ValueText, out provider))
+            index++;
+
+        if (index >= args.Count || args[index++].Expression is not LiteralExpressionSyntax { Token.Value: string name } text ||
+            !text.IsKind(SyntaxKind.StringLiteralExpression))
+            return null;
+
+        var values = args.Skip(index).Select(a => a.Expression.Kind() switch
+        {
+            SyntaxKind.TrueLiteralExpression => true,
+            SyntaxKind.FalseLiteralExpression => false,
+            SyntaxKind.NumericLiteralExpression => ((LiteralExpressionSyntax)a.Expression).Token.Value,
+            _ => null
+        }).ToArray();
+        return (values.Length, values.ElementAtOrDefault(0), values.ElementAtOrDefault(1), values.ElementAtOrDefault(2)) switch
+        {
+            (0, _, _, _) => new TypeAttribute(provider, name),
+            (1, bool signed, _, _) => new TypeAttribute(provider, name, signed),
+            (1, int length, _, _) => new TypeAttribute(provider, name, (ulong)length),
+            (2, int length, bool signed, _) => new TypeAttribute(provider, name, (ulong)length, signed),
+            (2, int length, int decimals, _) when index == 2 => new TypeAttribute(provider, name, (ulong)length, (uint)decimals),
+            (3, int length, int decimals, bool signed) => new TypeAttribute(provider, name, (ulong)length, (uint)decimals, signed),
+            _ => null
+        };
+    }
 
     private static bool TryGetSourceLocation(SyntaxNode syntaxNode, out SourceLocation sourceLocation)
     {
