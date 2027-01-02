@@ -436,6 +436,13 @@ public class ModelFileFactory
 
         foreach (var dbType in c.DbTypes.OrderBy(x => x.DatabaseType))
         {
+            if (valueProperty.Attributes.OfType<TypeAttribute>()
+                .FirstOrDefault(x => x.DatabaseType == dbType.DatabaseType)?.SourceDeclaration is { } declaration)
+            {
+                yield return $"{namespaceTab}{tab}[{declaration}]";
+                continue;
+            }
+
             var providerName = enums.Format(dbType.DatabaseType);
             var isNativeMariaDbUuid = dbType.DatabaseType == DatabaseType.MariaDB &&
                 string.Equals(dbType.Name, "uuid", StringComparison.OrdinalIgnoreCase);

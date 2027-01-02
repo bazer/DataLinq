@@ -34,6 +34,179 @@ public class MetadataFromFileFactoryTests
     }
 
     [Test]
+    [Arguments("A = 999L, B")]
+    [Arguments("A = Limits.Bad, Mid, B")]
+    [Arguments("\n#if CUSTOM\nA = 333,\n#else\nA = 999,\n#endif\nB")]
+    [Arguments("A = 999,\n#if CUSTOM\nMid,\n#endif\nB")]
+    [Arguments("\n#if CUSTOM\nA,\n#endif\nB")]
+    public async Task TypeConstants_ImplicitEnumChecksPredecessors(string members)
+    {
+        using var fixture = new ExternalEnumProjectFixture();
+        fixture.UseType("DatabaseType.MariaDB, \"varchar\", (int)Num.B");
+        File.WriteAllText(Path.Combine(fixture.ModelDirectory, "Num.cs"), $"namespace ExternalEnumProject; enum Num {{ {members} }}");
+        var result = new MetadataFromFileFactory(new()).ReadFiles("ExternalEnumDb", [fixture.ModelDirectory]);
+        await Assert.That(result.HasFailed).IsTrue();
+        await Assert.That(result.Failure.Value.Message).Contains("ExternalEnumRow.Reference");
+    }
+
+    [Test]
+    public async Task TypeConstants_ImplicitEnumStopsAtLastInitializer()
+    {
+        using var fixture = new ExternalEnumProjectFixture();
+        fixture.UseType("DatabaseType.MariaDB, \"varchar\", (int)Num.B");
+        File.WriteAllText(Path.Combine(fixture.ModelDirectory, "Num.cs"), """
+            namespace ExternalEnumProject;
+            enum Num { Bad = 999L, A = 998, Mid, B, Unrelated = 123L }
+            """);
+        var type = fixture.Read().TableModels.Single().Table.Columns.Single(c => c.DbName == "reference").DbTypes.Single();
+        await Assert.That(type.Length).IsEqualTo((ulong?)1000);
+    }
+
+    [Test]
+    [Arguments("using Which = First.Width;", "using Which = Second.Width;", "Which.Value")]
+    [Arguments("using First;", "using Second;", "Width.Value")]
+    [Arguments("using static First.Width;", "using static Second.Width;", "Value")]
+    [Arguments("global using Which = First.Width;", "global using Which = Second.Width;", "Which.Value")]
+    [Arguments("global using First;", "global using Second;", "Width.Value")]
+    public async Task TypeConstants_ConditionalImportsFail(string alternate, string active, string length)
+    {
+        using var fixture = new ExternalEnumProjectFixture();
+        fixture.UseType($"DatabaseType.MariaDB, \"varchar\", {length}");
+        var row = Path.Combine(fixture.ModelDirectory, "ExternalEnumRow.cs");
+        var source = File.ReadAllText(row).Replace("using First; using Second;", "");
+        var imports = $"#if CUSTOM\n{alternate}\n#else\n{active}\n#endif\n";
+        if (active.StartsWith("global ", StringComparison.Ordinal))
+            File.WriteAllText(Path.Combine(fixture.ModelDirectory, "..", "Imports.cs"), imports);
+        else
+            source = imports + source;
+        File.WriteAllText(row, source);
+
+        var result = new MetadataFromFileFactory(new()).ReadFiles("ExternalEnumDb", [fixture.ModelDirectory]);
+        await Assert.That(result.HasFailed).IsTrue();
+        await Assert.That(result.Failure.Value.Message).Contains("Conditional compilation");
+    }
+
+    [Test]
+    public async Task TypeConstants_ConditionalLiteralFailsButUnrelatedDirectivesAreIgnored()
+    {
+        using var fixture = new ExternalEnumProjectFixture();
+        fixture.UseType("DatabaseType.MariaDB, \"varchar\", 1000");
+        var row = Path.Combine(fixture.ModelDirectory, "ExternalEnumRow.cs");
+        var source = "#if CUSTOM\nusing Unused = First.Width;\n#else\nusing Unused = Second.Width;\n#endif\n" + File.ReadAllText(row);
+        File.WriteAllText(row, source);
+        await Assert.That(fixture.Read().TableModels.Length).IsEqualTo(1);
+
+        const string attribute = "Type(DatabaseType.MariaDB, \"varchar\", 1000)";
+        File.WriteAllText(row, source.Replace(attribute, $"\n#if CUSTOM\n{attribute.Replace("1000", "333")}\n#else\n{attribute}\n#endif\n"));
+        var result = new MetadataFromFileFactory(new()).ReadFiles("ExternalEnumDb", [fixture.ModelDirectory]);
+        await Assert.That(result.HasFailed).IsTrue();
+        await Assert.That(result.Failure.Value.Message).Contains("Conditional compilation");
+    }
+
+    [Test]
+    public async Task TypeConstants_QualifiedProviderCanBindToNestedSourceType()
+    {
+        using var fixture = new ExternalEnumProjectFixture();
+        fixture.UseType("DataLinq.DatabaseType.MariaDB, \"varchar\", 1000");
+        File.WriteAllText(Path.Combine(fixture.ModelDirectory, "Providers.cs"), """
+            namespace ExternalEnumProject;
+            static class DataLinq
+            {
+                public static class DatabaseType
+                {
+                    public const global::DataLinq.DatabaseType MariaDB = global::DataLinq.DatabaseType.SQLite;
+                }
+            }
+            """);
+        var type = fixture.Read().TableModels.Single().Table.Columns.Single(c => c.DbName == "reference").DbTypes.Single();
+        await Assert.That(type.DatabaseType).IsEqualTo(DatabaseType.SQLite);
+    }
+
+    [Test]
+    [Arguments("Limits.Provider, Limits.Name, Limits.Length")]
+    [Arguments("name: Limits.Name, length: Limits.Length, databaseType: Limits.Provider")]
+    [Arguments("DatabaseType.MariaDB, \"varchar\", 500 * 2")]
+    [Arguments("DatabaseType.MariaDB, \"varchar\", Local")]
+    [Arguments("DatabaseType.MariaDB, \"varchar\", (int)Size.Large")]
+    public async Task TypeConstants_SourceExpressionsReachSql(string arguments)
+    {
+        using var fixture = new ExternalEnumProjectFixture();
+        fixture.UseType(arguments);
+        var database = fixture.Read();
+        var sql = new SqlFromMariaDBFactory().GetCreateTables(database, false).ValueOrException().Text;
+        await Assert.That(sql).Contains("VARCHAR(1000)");
+        await Assert.That(database.TableModels.Length).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task TypeConstants_BindsShadowedProviderByValue()
+    {
+        using var fixture = new ExternalEnumProjectFixture();
+        fixture.UseType("DatabaseType.MariaDB, \"varchar\", 1000");
+        File.WriteAllText(Path.Combine(fixture.ModelDirectory, "Providers.cs"), """
+            namespace ExternalEnumProject;
+            static class DatabaseType { public const DataLinq.DatabaseType MariaDB = DataLinq.DatabaseType.MySQL; }
+            """);
+        var type = fixture.Read().TableModels.Single().Table.Columns.Single(c => c.DbName == "reference").DbTypes.Single();
+        await Assert.That(type.DatabaseType).IsEqualTo(DatabaseType.MySQL);
+    }
+
+    [Test]
+    public async Task TypeConstants_BindsOverloadsAndRefreshesExternalEdits()
+    {
+        using var fixture = new ExternalEnumProjectFixture();
+        fixture.UseType("Limits.Provider, Limits.Name, Limits.Length, Limits.Scale, Limits.Signed",
+            "Limits.Name, Limits.Length", "DatabaseType.MySQL, Limits.Name, Limits.Signed");
+        foreach (var size in new[] { 1000, 2000 })
+        {
+            fixture.WriteLimits(size.ToString());
+            var types = fixture.Read().TableModels.Single().Table.Columns.Single(c => c.DbName == "reference").DbTypes;
+            var maria = types.Single(t => t.DatabaseType == DatabaseType.MariaDB);
+            await Assert.That(maria.Length).IsEqualTo((ulong?)size);
+            await Assert.That(maria.Decimals).IsEqualTo((uint?)2);
+            await Assert.That(maria.Signed).IsFalse();
+            await Assert.That(types.Single(t => t.DatabaseType == DatabaseType.Default).Length).IsEqualTo((ulong?)size);
+            await Assert.That(types.Single(t => t.DatabaseType == DatabaseType.MySQL).Signed).IsFalse();
+        }
+    }
+
+    [Test]
+    [Arguments("1000L")]
+    [Arguments("\n#if CUSTOM\n1000\n#else\n500\n#endif\n")]
+    [Arguments("int.MaxValue + 1")]
+    [Arguments("Length")]
+    [Arguments("Missing.Value")]
+    [Arguments("Bad")]
+    public async Task TypeConstants_InvalidDependenciesFail(string initializer)
+    {
+        using var fixture = new ExternalEnumProjectFixture();
+        fixture.UseType("DatabaseType.MariaDB, Limits.Name, Limits.Length");
+        fixture.WriteLimits(initializer);
+        var result = new MetadataFromFileFactory(new()).ReadFiles("ExternalEnumDb", [fixture.ModelDirectory]);
+        await Assert.That(result.HasFailed).IsTrue();
+        var issue = DataLinqDiagnosticIssue.FromFailure(result.Failure).Single();
+        await Assert.That(issue.Message).Contains("ExternalEnumRow.Reference");
+        await Assert.That(issue.SourceLocation!.Value.File.FullPath).IsEqualTo(Path.Combine(fixture.ModelDirectory, "ExternalEnumRow.cs"));
+    }
+
+    [Test]
+    [Arguments("Other.MariaDB, \"varchar\", 1000")]
+    [Arguments("DatabaseType.MariaDB, Other.Name, 1000")]
+    [Arguments("DatabaseType.MariaDB, \"varchar\", -1")]
+    [Arguments("DatabaseType.MariaDB, \"varchar\", 1000.0")]
+    [Arguments("DatabaseType.MariaDB, \"varchar\", Width.Value")]
+    public async Task TypeConstants_RejectsMissingAmbiguousAndInvalidArguments(string arguments)
+    {
+        using var fixture = new ExternalEnumProjectFixture();
+        fixture.UseType(arguments);
+        var result = new MetadataFromFileFactory(new()).ReadFiles("ExternalEnumDb", [fixture.ModelDirectory]);
+        await Assert.That(result.HasFailed).IsTrue();
+        var issue = DataLinqDiagnosticIssue.FromFailure(result.Failure).Single();
+        await Assert.That(issue.Message).Contains("ExternalEnumRow.Reference");
+        await Assert.That(issue.SourceLocation!.Value.File.FullPath).IsEqualTo(Path.Combine(fixture.ModelDirectory, "ExternalEnumRow.cs"));
+    }
+
+    [Test]
     public async Task ReadFiles_FromDuplicateDirectory_ParsesFilesOnce()
     {
         using var fixture = new MetadataFromFileFactoryFixture();
@@ -165,7 +338,7 @@ public class MetadataFromFileFactoryTests
         await Assert.That(statusProperty.EnumProperty!.Value.CsEnumValues.Select(x => x.value).ToArray())
             .IsEquivalentTo([1, 2]);
         await Assert.That(statusProperty.EnumProperty!.Value.DeclaredInModelFile).IsFalse();
-        await Assert.That(defaultAttribute.Value).IsEqualTo("ExternalStatus.Inactive");
+        await Assert.That(defaultAttribute.Value).IsEqualTo(2);
         await Assert.That(defaultAttribute.CodeExpression).IsEqualTo("ExternalStatus.Inactive");
     }
 
@@ -311,6 +484,48 @@ public abstract partial class OrderModelFromFile(IRowData rowData, IDataSourceAc
             File.WriteAllText(Path.Combine(ModelDirectory, "ExternalEnumDb.cs"), DbModelCode, Encoding.UTF8);
             File.WriteAllText(Path.Combine(ModelDirectory, "ExternalEnumRow.cs"), RowModelCode, Encoding.UTF8);
         }
+
+        public DatabaseDefinition Read() =>
+            new MetadataFromFileFactory(new()).ReadFiles("ExternalEnumDb", [ModelDirectory]).ValueOrException().Single();
+
+        public void UseType(params string[] arguments)
+        {
+            var attributes = string.Join(", ", arguments.Select(argument => $"Type({argument})"));
+            var row = RowModelCode.Replace("using DataLinq;", "using First; using Second; using DataLinq;")
+                .Replace("[Column(\"status\"), Default(ExternalStatus.Inactive)]", $"public const int Local = 1000; [Column(\"reference\"), {attributes}]")
+                .Replace("ExternalStatus Status", "string Reference");
+            File.WriteAllText(Path.Combine(ModelDirectory, "ExternalEnumRow.cs"), row);
+            WriteLimits("500 * 2");
+            foreach (var folder in new[] { "bin", "obj", "Nested" })
+            {
+                var directory = Directory.CreateDirectory(Path.Combine(ProjectDirectory, folder)).FullName;
+                if (folder == "Nested")
+                    File.WriteAllText(Path.Combine(directory, "Other.csproj"), "<Project />");
+                File.WriteAllText(Path.Combine(directory, "Other.cs"),
+                    "namespace ExternalEnumProject; static class Other { public const string Name = \"text\"; public const DataLinq.DatabaseType MariaDB = DataLinq.DatabaseType.SQLite; }");
+            }
+        }
+
+        public void WriteLimits(string expression) =>
+            File.WriteAllText(Path.Combine(ProjectDirectory, "Limits.cs"), $$"""
+                namespace ExternalEnumProject
+                {
+                    enum Size { Large = 1000 }
+                    static class Limits
+                    {
+                        public const DataLinq.DatabaseType Provider = DataLinq.DatabaseType.MariaDB;
+                        public const string Name = "var" + "char";
+                        public const int Length = {{expression}};
+                        public const int Bad = 1000L;
+                        public const uint Scale = 2;
+                        public const bool Signed = false;
+                        public static Missing Unrelated() => default;
+                    }
+                    class Ignored : ITableModel<ExternalEnumDb> { }
+                }
+                namespace First { static class Width { public const int Value = 1000; } }
+                namespace Second { static class Width { public const int Value = 2000; } }
+                """);
 
         private string ProjectDirectory { get; }
         public string ModelDirectory { get; }

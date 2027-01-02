@@ -148,6 +148,30 @@ public abstract Guid UserId { get; }
 
 The source generator resolves valid C# constant arguments, including local constants, qualified constants from another class or referenced assembly, and constant expressions. For example, `[Type(DatabaseType.MariaDB, "varchar", ColumnLimits.MaxReferenceLength)]` uses the value of `public const int MaxReferenceLength = 1000;` as the column length. Named constructor arguments follow the same rules. This does not change the database provider's limits on valid column types or lengths.
 
+The CLI also resolves `[Type]` constants from source. For example, put this helper in the model namespace in a file beside the model directory, under the same project root.
+
+```csharp
+public static class ColumnLimits
+{
+    public const string SqlType = "varchar";
+    public const int MaxReferenceLength = 500 * 2;
+}
+```
+
+```csharp
+[Type(DatabaseType.MariaDB, ColumnLimits.SqlType, ColumnLimits.MaxReferenceLength)]
+[Column("reference")]
+public abstract string Reference { get; }
+```
+
+SQL generation and database creation use `VARCHAR(1000)`. Validation and diff compare that value with the live column. Changing only the helper takes effect on the next read. Regenerating models retains the expression for the mapped table, column and provider even if the database length changes. Literal values follow the live schema, including named arguments such as `length: 1000` and suffixed numbers such as `1000UL`. `--overwrite-types` controls C# property types. `--fresh` ignores existing source and emits schema-derived literals.
+
+The reader looks for the nearest enclosing `.csproj` and scans C# source under that directory for constants, enums and global imports. It skips nested projects, `bin`, `obj` and linked directories during that scan. Only the supplied model files participate in model discovery and the extra files never become write targets. No project build or consumer assembly is required.
+
+This scan uses default C# parse options and minimal framework and DataLinq references. It does not evaluate MSBuild items, project symbols or project references. Linked files outside the root are invisible, excluded files under it may still be seen, and constants available only in another assembly cannot be resolved. Keep these declarations independent of build configuration. The reader rejects an active `[Type]` declaration, constant or import used by the expression when it depends on a conditional compilation branch. It cannot discover declarations that exist only in inactive branches. When a required expression or a constant it depends on cannot be validated, the CLI reports the property and attribute location before writing output or applying a schema. Unrelated application diagnostics do not block the read.
+
+Before replacing model files, regeneration checks that the original expression still binds in the proposed source. A constant on another partial declaration can survive. A helper declared in a replaced file, a local alias or a `using static` import can disappear. If the mapping or binding cannot be retained, move the helper to a separate file and use its qualified name.
+
 ### `[ScalarConverter(typeof(...))]`
 
 Maps a model-facing property type to one canonical provider CLR scalar. This is the normal way to expose typed IDs without teaching SQL providers, row caches, or query bindings about the wrapper type.

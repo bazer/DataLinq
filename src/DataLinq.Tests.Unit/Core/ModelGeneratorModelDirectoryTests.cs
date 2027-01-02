@@ -23,6 +23,82 @@ public class ModelGeneratorModelDirectoryTests
 {
     [Test]
     [NotInParallel]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task TypeConstants_RegenerateTwiceAndFresh(bool overwriteTypes)
+    {
+        using var fixture = ModelGeneratorFixture.Create();
+        ThrowIfFailed(fixture.Generate(false));
+        var path = Path.Combine(fixture.ModelDirectory, "Account.cs");
+        File.WriteAllText(Path.Combine(fixture.BasePath, "App.csproj"), "<Project />");
+        File.WriteAllText(Path.Combine(fixture.BasePath, "Limits.cs"),
+            "namespace DataLinq.Tests.GeneratedModels; public abstract partial class Account { const int Max = 500 * 2; }");
+        const string expression = "Type(length: Max, name: \"VARCHAR\", databaseType: DatabaseType.SQLite)";
+        const string other = "Type(DatabaseType.MariaDB, \"varchar\", Max + 1)";
+        var initial = File.ReadAllText(path);
+        var textType = CSharpSyntaxTree.ParseText(initial).GetRoot().DescendantNodes().OfType<PropertyDeclarationSyntax>()
+            .Single(p => p.Identifier.ValueText == "DisplayName").AttributeLists.SelectMany(list => list.Attributes)
+            .Single(a => a.Name.ToString() == "Type");
+        File.WriteAllText(path, initial.Replace(textType.ToString(), $"{expression}, {other}"));
+        for (var pass = 0; pass < 2; pass++)
+        {
+            var result = fixture.Generate(true, true, overwriteTypes);
+            ThrowIfFailed(result);
+            var contents = File.ReadAllText(path);
+            await Assert.That(contents.Split(expression).Length).IsEqualTo(2);
+            await Assert.That(contents.Split(other).Length).IsEqualTo(2);
+            AssertRegeneratedModelsCompile(fixture, result.Value);
+        }
+        ThrowIfFailed(fixture.Generate(false, true));
+        await Assert.That(File.ReadAllText(path)).DoesNotContain("Max");
+    }
+
+    [Test]
+    [NotInParallel]
+    [Arguments("length: 1000, name: \"VARCHAR\", databaseType: DatabaseType.SQLite")]
+    [Arguments("DatabaseType.SQLite, \"VARCHAR\", 1000UL")]
+    [Arguments("global::DataLinq.DatabaseType.SQLite, \"VARCHAR\", 1000U, 2U")]
+    public async Task TypeConstants_SemanticallyBoundLiteralsFollowSchema(string arguments)
+    {
+        using var fixture = ModelGeneratorFixture.Create();
+        ThrowIfFailed(fixture.Generate(false));
+        var path = Path.Combine(fixture.ModelDirectory, "Account.cs");
+        var initial = File.ReadAllText(path);
+        var textType = CSharpSyntaxTree.ParseText(initial).GetRoot().DescendantNodes().OfType<PropertyDeclarationSyntax>()
+            .Single(p => p.Identifier.ValueText == "DisplayName").AttributeLists.SelectMany(list => list.Attributes)
+            .Single(a => a.Name.ToString() == "Type");
+        File.WriteAllText(path, initial.Replace(textType.ToString(), $"Type({arguments})"));
+        ThrowIfFailed(fixture.Generate(true, true));
+        await Assert.That(File.ReadAllText(path)).IsEqualTo(initial);
+    }
+
+    [Test]
+    [NotInParallel]
+    [Arguments("", "const int Max = 1000;", "Max")]
+    [Arguments("", "", "Missing.Max")]
+    [Arguments("using Alias = DataLinq.Tests.GeneratedModels.Limits;", "", "Alias.Max")]
+    [Arguments("using static DataLinq.Tests.GeneratedModels.Limits;", "", "Max")]
+    public async Task TypeConstants_UnsafeRegenerationLeavesEveryFileUntouched(string import, string member, string expression)
+    {
+        using var fixture = ModelGeneratorFixture.Create();
+        ThrowIfFailed(fixture.Generate(false));
+        var path = Path.Combine(fixture.ModelDirectory, "Account.cs");
+        File.WriteAllText(Path.Combine(fixture.ModelDirectory, "Limits.cs"),
+            "namespace DataLinq.Tests.GeneratedModels; public static class Limits { public const int Max = 1000; }");
+        File.WriteAllText(path, import + "\n" + File.ReadAllText(path)
+            .Replace("[Column(\"display_name\")]", $"[Type(DatabaseType.MariaDB, \"varchar\", {expression}), Column(\"display_name\")]")
+            .Replace("[PrimaryKey]", member + "\n[PrimaryKey]"));
+        var before = Snapshot(fixture.ModelDirectory);
+        var result = fixture.Generate(true, true);
+        await Assert.That(result.HasFailed).IsTrue();
+        var issue = DataLinqDiagnosticIssue.FromFailure(result.Failure).Single();
+        await Assert.That(issue.Message).Contains("Account.DisplayName");
+        await Assert.That(issue.SourceLocation!.Value.File.FullPath).IsEqualTo(path);
+        await Assert.That(Snapshot(fixture.ModelDirectory)).IsEqualTo(before);
+    }
+
+    [Test]
+    [NotInParallel]
     public async Task CreateModels_QualifiesAttributeEnumsShadowedByEnclosingAndPeerModels()
     {
         using var fixture = ModelGeneratorFixture.CreateWithSchema(
@@ -919,7 +995,7 @@ public class ModelGeneratorModelDirectoryTests
 
     private static void AssertRegeneratedModelsCompile(ModelGeneratorFixture fixture, DatabaseDefinition database, bool checkHidingWarnings = false)
     {
-        var files = Directory.EnumerateFiles(fixture.ModelDirectory, "*.cs").Select(path =>
+        var files = Directory.EnumerateFiles(fixture.BasePath, "*.cs", SearchOption.AllDirectories).Select(path =>
             CSharpSyntaxTree.ParseText(File.ReadAllText(path), path: path));
         var generated = new GeneratorFileFactory(new GeneratorFileFactoryOptions())
             .CreateModelFiles(database).Select(file => CSharpSyntaxTree.ParseText(file.contents, path: file.path));
@@ -1389,9 +1465,9 @@ public class ModelGeneratorModelDirectoryTests
             alter.ExecuteNonQuery();
         }
 
-        public Option<DatabaseDefinition, IDLOptionFailure> Generate(bool readExistingModels, bool overwriteExistingModels = false)
+        public Option<DatabaseDefinition, IDLOptionFailure> Generate(bool readExistingModels, bool overwriteExistingModels = false, bool overwriteTypes = false)
         {
-            var (generator, connection) = CreateGenerator(readExistingModels, overwriteExistingModels);
+            var (generator, connection) = CreateGenerator(readExistingModels, overwriteExistingModels, overwriteTypes);
             return generator.CreateModels(connection, BasePath, "app.db");
         }
 
@@ -1401,7 +1477,7 @@ public class ModelGeneratorModelDirectoryTests
             return generator.CreateModelWritePlan(connection, BasePath, "app.db");
         }
 
-        private (ModelGenerator generator, DataLinqDatabaseConnection connection) CreateGenerator(bool readExistingModels, bool overwriteExistingModels)
+        private (ModelGenerator generator, DataLinqDatabaseConnection connection) CreateGenerator(bool readExistingModels, bool overwriteExistingModels, bool overwriteTypes = false)
         {
             var config = new DataLinqConfig(
                 BasePath,
@@ -1436,6 +1512,7 @@ public class ModelGeneratorModelDirectoryTests
                 Logs.Add,
                 new ModelGeneratorOptions
                 {
+                    OverwritePropertyTypes = overwriteTypes,
                     ReadSourceModels = readExistingModels,
                     OverwriteExistingModels = overwriteExistingModels,
                     CapitalizeNames = Capitalize

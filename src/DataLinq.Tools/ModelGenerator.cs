@@ -168,7 +168,8 @@ public class ModelGenerator : Generator
         log("");
 
         var destDir = GetModelDirectoryPath(db, basePath);
-        var sourceModelsApplied = false;
+        DatabaseDefinition? sourceModels = null;
+        var typeDeclarations = new FileTypeDeclarations();
         LogIgnoredSourceDirectories(db);
         if (this.options.ReadSourceModels)
         {
@@ -188,7 +189,12 @@ public class ModelGenerator : Generator
                 log("Reading existing models from ModelDirectory:");
                 log(modelPath);
 
-                var metadataOptions = new MetadataFromFileFactoryOptions { FileEncoding = fileEncoding, RemoveInterfacePrefix = db.RemoveInterfacePrefix };
+                var metadataOptions = new MetadataFromFileFactoryOptions
+                {
+                    TypeDeclarations = typeDeclarations,
+                    FileEncoding = fileEncoding,
+                    RemoveInterfacePrefix = db.RemoveInterfacePrefix
+                };
                 if (!ParseDatabaseDefinitionFromFiles(metadataOptions, db.CsType, srcPathsExists).TryUnwrap(out var srcMetadata, out var srcFailure))
                     return srcFailure;
 
@@ -211,7 +217,7 @@ public class ModelGenerator : Generator
                 var transformer = new MetadataTransformer(transformerOptions);
                 if (!transformer.TryTransformDatabaseSnapshot(srcMetadata, dbMetadata).TryUnwrap(out dbMetadata, out var mergeFailure))
                     return mergeFailure;
-                sourceModelsApplied = true;
+                sourceModels = srcMetadata;
             }
         }
 
@@ -219,7 +225,7 @@ public class ModelGenerator : Generator
 
         var options = new ModelFileFactoryOptions
         {
-            NamespaceName = sourceModelsApplied ? null : db.Namespace,
+            NamespaceName = sourceModels != null ? null : db.Namespace,
             UseFileScopedNamespaces = db.UseFileScopedNamespaces,
             UseNullableReferenceTypes = db.UseNullableReferenceTypes,
             SeparateTablesAndViews = db.SeparateTablesAndViews,
@@ -239,6 +245,9 @@ public class ModelGenerator : Generator
         {
             return CreateModelFileRenderingFailure(exception);
         }
+
+        if (sourceModels != null && typeDeclarations.Validate(sourceModels, dbMetadata, modelFiles) is { } failure)
+            return failure;
 
         if (!this.options.OverwriteExistingModels)
         {

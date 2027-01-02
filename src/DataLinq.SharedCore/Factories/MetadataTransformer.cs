@@ -286,8 +286,20 @@ public class MetadataTransformer
 
             foreach (var srcAttribute in srcProperty.Attributes.OfType<TypeAttribute>())
             {
-                if (!destProperty.Attributes.OfType<TypeAttribute>().Any(x => x.DatabaseType == srcAttribute.DatabaseType))
-                    destProperty.AddAttributeCore(new TypeAttribute(srcAttribute.DatabaseType, srcAttribute.Name, srcAttribute.Length, srcAttribute.Decimals, srcAttribute.Signed));
+                var existing = destProperty.Attributes.OfType<TypeAttribute>()
+                    .FirstOrDefault(x => x.DatabaseType == srcAttribute.DatabaseType);
+                if (existing != null && srcAttribute.SourceDeclaration == null)
+                    continue;
+
+                var value = existing ?? srcAttribute;
+                var merged = new TypeAttribute(value.DatabaseType, value.Name, value.Length, value.Decimals, value.Signed)
+                {
+                    SourceDeclaration = srcAttribute.SourceDeclaration
+                };
+                if (existing == null)
+                    destProperty.AddAttributeCore(merged);
+                else
+                    destProperty.SetAttributesCore(destProperty.Attributes.Select(x => ReferenceEquals(x, existing) ? merged : x));
             }
 
             var sourceGuidStorage = srcProperty.Attributes

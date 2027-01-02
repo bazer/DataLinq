@@ -106,6 +106,9 @@ public sealed class TypeAttribute : Attribute
         Signed = dbType.Signed;
     }
 
+    // A file-reader declaration is independent of the live schema values used during a merge.
+    internal string? SourceDeclaration { get; set; }
+
     public ulong? Length { get; }
     public uint? Decimals { get; }
     public DatabaseType DatabaseType { get; }
