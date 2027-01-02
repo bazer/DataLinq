@@ -253,6 +253,19 @@ public abstract AccountStatus Status { get; }
 
 For a legal enum constant, the source generator stores its resolved underlying integral value in runtime metadata and retains the C# expression separately in `CodeExpression`. Mutable initialization still uses the expression; integer SQL columns use the integral default. MySQL/MariaDB native `ENUM` columns retain their mapped quoted labels. This also covers enum casts and flags combinations. Changing a referenced constant updates generated metadata even when the model declaration itself is unchanged. Provider enum-by-name mappings and their supported numeric ranges still apply.
 
+### `[DefaultDecimal(...)]`
+
+C# disallows decimal attribute arguments. Use an invariant fixed-point string literal on a `decimal` or `decimal?` property. DataLinq rejects other property types before converting the default.
+
+```csharp
+[Type(DatabaseType.MariaDB, "decimal", 10, 2)]
+[DefaultDecimal("0.00")]
+[Column("DigitalFakturaavgift")]
+public abstract decimal DigitalFakturaavgift { get; }
+```
+
+DataLinq parses the literal into a `decimal` and initializes the generated mutable with `0.00M`. Model regeneration preserves fractional digits, including trailing zeros. Use a period as the decimal separator and omit grouping, exponents, and the C# `M` suffix. Values must fit `System.Decimal` without rounding or losing scale. MySQL and MariaDB defaults that exceed this precision remain provider-specific SQL expressions.
+
 ### `[DefaultGuid(...)]`
 
 Declares one fixed `Guid` model value using a legal C# attribute argument:

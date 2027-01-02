@@ -421,6 +421,15 @@ public abstract partial class MetadataFromSqlFactory : IMetadataFromSqlFactory
             return null;
         }
 
+        if (property.CsType.Type == typeof(decimal))
+        {
+            // A server DECIMAL can have more precision than System.Decimal.
+            if (DefaultDecimalAttribute.TryParseExact(normalizedDefault, out var amount))
+                return new DefaultAttribute(amount);
+
+            return new DefaultSqlAttribute(databaseType, FormatRawDefaultExpression(dbColumns.COLUMN_DEFAULT.Trim(), normalizedExpression));
+        }
+
         var value = ConvertDefaultValue(normalizedDefault, property);
 
         return new DefaultAttribute(value);

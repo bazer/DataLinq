@@ -1003,6 +1003,18 @@ public class SyntaxParser
                 .SetCodeExpressionCore(codeExpression, roots);
         }
 
+        if (name == "DefaultDecimal")
+        {
+            var raw = attributeSyntax.ArgumentList?.Arguments;
+            if (raw is null || raw.Value.Count != 1 ||
+                raw.Value[0].Expression is not LiteralExpressionSyntax { Token.Value: string text } ||
+                !DefaultDecimalAttribute.TryParseExact(text, out var value))
+                return FailAttribute(attributeSyntax, DLFailureType.InvalidArgument,
+                    $"Attribute '{name}' requires one invariant fixed-point string literal exactly representable as decimal.");
+
+            return new DefaultAttribute(value);
+        }
+
         if (name == "DefaultGuid")
         {
             var rawArguments = attributeSyntax.ArgumentList?.Arguments;

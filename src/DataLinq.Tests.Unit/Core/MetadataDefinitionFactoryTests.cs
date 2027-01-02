@@ -2779,6 +2779,27 @@ public class MetadataDefinitionFactoryTests
     }
 
     [Test]
+    public async Task Build_DecimalDefaultOnInt_RejectsCarrierAndNormalizedValue()
+    {
+        foreach (var attribute in new DefaultAttribute[] { new DefaultDecimalAttribute("1.75"), new DefaultAttribute(1.75m) })
+        {
+            var database = CreateSingleTableTypedDraft(valueProperties:
+            [
+                CreateTypedIdProperty(),
+                CreateTypedValueProperty("Amount", typeof(int), "amount",
+                    attributes: [new ColumnAttribute("amount"), attribute])
+            ]);
+
+            var result = new MetadataDefinitionFactory().Build(database);
+
+            await Assert.That(result.TryUnwrap(out _, out var failure)).IsFalse();
+            await Assert.That(failure.FailureType).IsEqualTo(DLFailureType.InvalidModel);
+            await Assert.That(failure.Message).Contains("Item.Amount");
+            await Assert.That(failure.Message).Contains("Decimal-valued defaults require a decimal or decimal? property");
+        }
+    }
+
+    [Test]
     public async Task Build_DefaultNewUuidOnNonGuidProperty_ReturnsInvalidModelFailureBeforeSnapshot()
     {
         var database = CreateSingleTableTypedDraft(

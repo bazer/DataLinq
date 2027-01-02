@@ -336,7 +336,7 @@ public class ValueProperty : PropertyDefinition
             "ulong" => $"{Convert.ToUInt64(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture)}UL",
             "float" => CSharpLiteralFormatter.FormatSingle(Convert.ToSingle(value, CultureInfo.InvariantCulture)),
             "double" => CSharpLiteralFormatter.FormatDouble(Convert.ToDouble(value, CultureInfo.InvariantCulture)),
-            "decimal" => $"{Convert.ToDecimal(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture)}M",
+            "decimal" or "System.Decimal" or "global::System.Decimal" => $"{Convert.ToDecimal(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture)}M",
             "DateTime" => $"DateTime.Parse({CSharpLiteralFormatter.FormatString(((DateTime)value).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture))})",
             "DateTimeOffset" => $"DateTimeOffset.Parse({CSharpLiteralFormatter.FormatString(((DateTimeOffset)value).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture))})",
             "TimeSpan" => $"global::System.TimeSpan.FromTicks({((TimeSpan)value).Ticks.ToString(CultureInfo.InvariantCulture)}L)",

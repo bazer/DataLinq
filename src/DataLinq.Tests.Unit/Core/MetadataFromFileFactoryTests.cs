@@ -17,6 +17,23 @@ namespace DataLinq.Tests.Unit.Core;
 public class MetadataFromFileFactoryTests
 {
     [Test]
+    public async Task ReadFiles_DecimalDefaultOnInt_ReportsIncompatibleProperty()
+    {
+        using var fixture = new MetadataFromFileFactoryFixture();
+        var source = File.ReadAllText(fixture.UserFilePath)
+            .Replace("public abstract int Id", "[DefaultDecimal(\"1.75\")] public abstract int Id");
+        File.WriteAllText(fixture.UserFilePath, source);
+        var factory = new MetadataFromFileFactory(new MetadataFromFileFactoryOptions());
+
+        var result = factory.ReadFiles(fixture.DatabaseNameFromAttribute, [fixture.TempDirectory]);
+
+        await Assert.That(result.HasValue).IsFalse();
+        var issue = DataLinqDiagnosticIssue.FromFailure(result.Failure).Single();
+        await Assert.That(issue.Message).Contains("Decimal-valued defaults require a decimal or decimal? property");
+        await Assert.That(issue.Message).Contains("UserModelFromFile.Id");
+    }
+
+    [Test]
     public async Task ReadFiles_FromDirectory_ReturnsExpectedDatabaseDefinition()
     {
         using var fixture = new MetadataFromFileFactoryFixture();

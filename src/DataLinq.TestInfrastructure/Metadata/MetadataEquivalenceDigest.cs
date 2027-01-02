@@ -118,7 +118,7 @@ public static class MetadataEquivalenceDigest
             _ => attribute.Value.ToString()
         };
 
-        var attributeTypeName = attribute is DefaultGuidAttribute
+        var attributeTypeName = attribute is DefaultGuidAttribute or DefaultDecimalAttribute
             ? nameof(DefaultAttribute)
             : attribute.GetType().Name;
 
