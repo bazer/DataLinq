@@ -991,7 +991,16 @@ public class SyntaxParser
                 GetFileSemanticModel(member.SyntaxTree).GetSymbolInfo(member).Symbol is
                     IFieldSymbol { ContainingType.TypeKind: TypeKind.Enum, HasConstantValue: true } field)
                 constant = field.ConstantValue;
-            return new DefaultAttribute(constant ?? ParseDefaultAttributeValue(argument), codeExpression);
+            // Only a simple receiver can be shadowed by a generated model member.
+            // In Example.Status.Active this is Example, while global::Example has no such lookup.
+            var roots = argument.Expression.DescendantNodesAndSelf()
+                .OfType<MemberAccessExpressionSyntax>()
+                .Select(access => access.Expression)
+                .OfType<IdentifierNameSyntax>()
+                .Select(identifier => identifier.Identifier.ValueText)
+                .ToArray();
+            return new DefaultAttribute(constant ?? ParseDefaultAttributeValue(argument))
+                .SetCodeExpressionCore(codeExpression, roots);
         }
 
         if (name == "DefaultGuid")

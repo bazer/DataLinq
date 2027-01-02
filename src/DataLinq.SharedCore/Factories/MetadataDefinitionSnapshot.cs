@@ -343,6 +343,7 @@ internal static class MetadataDefinitionSnapshot
                 destinationModel,
                 sourceProperty.Attributes);
 
+            destinationProperty.CopyNameOriginCore(sourceProperty);
             destinationProperty.SetCsNullableCore(sourceProperty.CsNullable);
 
             if (sourceProperty.SourceInfo.HasValue)
