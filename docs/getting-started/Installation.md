@@ -55,19 +55,13 @@ dotnet tool install --global DataLinq.CLI
 
 ## Target Frameworks
 
-The current package/repo matrix targets:
-
-- .NET 8
-- .NET 9
-- .NET 10
-
-If your application is on an older target framework, do not assume compatibility just because many .NET libraries happen to support it. DataLinq currently does not document that as a supported path.
+DataLinq 0.10 targets **.NET 10 and .NET 11**, including the CLI. Applications on .NET 8 or 9 should stay on 0.9.x (0.9.3 is the latest compatible release). To upgrade, retarget the application first, update all DataLinq packages together and rebuild generated models. Install the SDK for the target you choose. Contributors building the 0.10 branch need the .NET 11 SDK and both runtimes.
 
 ## Compiler Host Prerequisite
 
 Target framework and compiler host are separate compatibility axes.
 
-The 0.9 source generator is built against `Microsoft.CodeAnalysis.CSharp` 5.0.0. Visual Studio builds therefore require **Visual Studio 2026 version 18.0 or newer**. Command-line builds require a .NET SDK/compiler host containing Roslyn 5.0 or newer. Targeting .NET 8 or .NET 9 does not make Visual Studio 2022 a supported host for the 0.9 generator.
+The source generator is built against `Microsoft.CodeAnalysis.CSharp` 5.0.0. Visual Studio builds therefore require **Visual Studio 2026 version 18.0 or newer**. Command-line builds require a .NET SDK/compiler host containing Roslyn 5.0 or newer. The IDE must also support the selected SDK.
 
 See [Platform Compatibility](../Platform%20Compatibility.md#compiler-host-compatibility) for the full distinction and Microsoft's [Roslyn package version mapping](https://learn.microsoft.com/en-us/visualstudio/extensibility/roslyn-version-support?view=visualstudio).
 

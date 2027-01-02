@@ -4,7 +4,7 @@
 
 Use it instead of calling BenchmarkDotNet directly.
 
-The CLI and harness target .NET 10. New baselines and candidates must both run on .NET 10 with matching recorded environments. Public libraries retain their .NET 8/9/10 targets. Older .NET 8 histories retain their original identity and remain readable, but cannot satisfy the current evidence policy or serve as comparable .NET 10 baselines.
+The CLI and harness target .NET 10. New baselines and candidates must both run on .NET 10 with matching recorded environments. Public libraries target .NET 10 and 11. Older .NET 8 histories retain their original identity and remain readable, but cannot satisfy the current evidence policy or serve as comparable .NET 10 baselines.
 
 ## Why It Exists
 

@@ -6,6 +6,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using System.Xml.Linq;
 using DataLinq.DevTools;
@@ -36,7 +37,7 @@ public sealed class PackageConsumerSmokeTests
                 (string?)element.Attribute("Version") ?? ""))
             .ToArray();
 
-        await Assert.That(string.Join(";", targetFrameworks)).IsEqualTo("net8.0;net9.0;net10.0");
+        await Assert.That(string.Join(";", targetFrameworks)).IsEqualTo("net10.0;net11.0");
         await Assert.That(string.Join("|", packageReferences)).IsEqualTo(
             "DataLinq=[$(DataLinqCandidateVersion)]|" +
             "DataLinq.Memory=[$(DataLinqCandidateVersion)]|" +
@@ -184,7 +185,7 @@ public sealed class PackageConsumerSmokeTests
         var summary = root.GetProperty("summary");
         var markdown = File.ReadAllText(markdownPath, Encoding.UTF8);
 
-        await Assert.That(report.SchemaVersion).IsEqualTo("v0.9.package-consumer-smoke-report.v2");
+        await Assert.That(report.SchemaVersion).IsEqualTo("v0.10.package-consumer-smoke-report.v1");
         await Assert.That(report.Outcome).IsEqualTo(PackageConsumerSmokeOutcome.Failed);
         await Assert.That(report.IsCompleteForInvocation).IsFalse();
         await Assert.That(report.OverallExitCode).IsEqualTo(1);
@@ -196,7 +197,7 @@ public sealed class PackageConsumerSmokeTests
         await Assert.That(report.Summary.ExecutionSucceeded).IsFalse();
         await Assert.That(report.Summary.GeneratedSourceVerified).IsFalse();
         await Assert.That(root.GetProperty("schemaVersion").GetString())
-            .IsEqualTo("v0.9.package-consumer-smoke-report.v2");
+            .IsEqualTo("v0.10.package-consumer-smoke-report.v1");
         await Assert.That(root.GetProperty("outcome").GetString()).IsEqualTo("Failed");
         await Assert.That(root.GetProperty("isCompleteForInvocation").GetBoolean()).IsFalse();
         await Assert.That(root.GetProperty("overallExitCode").GetInt32()).IsEqualTo(1);
@@ -226,7 +227,7 @@ public sealed class PackageConsumerSmokeTests
             Guid.NewGuid().ToString("N"));
         try
         {
-            foreach (var targetFramework in new[] { "net8.0", "net9.0", "net10.0" })
+            foreach (var targetFramework in new[] { "net10.0", "net11.0" })
             {
                 var targetDirectory = Path.Combine(root, targetFramework);
                 Directory.CreateDirectory(targetDirectory);
@@ -246,10 +247,9 @@ public sealed class PackageConsumerSmokeTests
             var incomplete = PackageConsumerSmokeRunner.InspectGeneratedSource(root);
 
             await Assert.That(incomplete.Passed).IsFalse();
-            await Assert.That(incomplete.TargetFrameworks.Count).IsEqualTo(3);
-            await Assert.That(incomplete.TargetFrameworks[0].Passed).IsTrue();
+            await Assert.That(incomplete.TargetFrameworks.Count).IsEqualTo(2);
+            await Assert.That(incomplete.TargetFrameworks[0].Passed).IsFalse();
             await Assert.That(incomplete.TargetFrameworks[1].Passed).IsTrue();
-            await Assert.That(incomplete.TargetFrameworks[2].Passed).IsFalse();
 
             File.WriteAllText(
                 Path.Combine(root, "net10.0", "Database.g.cs"),
@@ -296,7 +296,12 @@ public sealed class PackageConsumerSmokeTests
             ContractValidated: false,
             RawJson: "{}");
 
-        await Assert.That(PackageConsumerSmokeRunner.IsExecutionContractValid(execution, exitCode: 0)).IsFalse();
+        await Assert.That(PackageConsumerSmokeRunner.IsExecutionContractValid(execution, 0, "net10.0")).IsFalse();
+        var valid = execution with { Memory = execution.Memory with { QueryIds = [-5, 17] } };
+        await Assert.That(PackageConsumerSmokeRunner.IsExecutionContractValid(valid, 0, "net10.0")).IsTrue();
+        await Assert.That(PackageConsumerSmokeRunner.IsExecutionContractValid(valid, 0, "net11.0")).IsFalse();
+        await Assert.That(PackageConsumerSmokeRunner.IsExecutionContractValid(
+            valid with { TargetFramework = "net11.0" }, 0, "net11.0")).IsTrue();
         await Assert.That(execution.Passed).IsTrue();
         await Assert.That(execution.ContractValidated).IsFalse();
     }
@@ -384,6 +389,68 @@ public sealed class PackageConsumerSmokeTests
             .And.Contains($"-p:NuGetPackageRoot={packagesDirectory}")
             .And.Contains($"-p:NuGetPackageFolders={packagesDirectory}")
             .And.Contains($"-p:RestorePackagesPath={packagesDirectory}");
+    }
+
+    [Test]
+    public async Task AssetsTargets_AcceptsMatchingLibAndReferenceAssemblies()
+    {
+        var targets = CreateAssetsTargets();
+        var findings = new List<PackageConsumerSmokeFinding>();
+
+        PackageConsumerSmokeRunner.ValidateAssetsTargets(
+            JsonSerializer.SerializeToElement(new { targets }), CandidateVersion, findings);
+
+        await Assert.That(findings).IsEmpty();
+    }
+
+    [Test]
+    [Arguments("net11.0", "DataLinq.MySql", "compile", "ref/net10.0/DataLinq.MySql.dll")]
+    [Arguments("net11.0", "DataLinq.MySql", "runtime", "lib/net10.0/DataLinq.MySql.dll")]
+    [Arguments("net11.0", "DataLinq", "compile", "lib/net10.0/DataLinq.dll")]
+    [Arguments("net10.0", "DataLinq.Memory", "runtime", "ref/net10.0/DataLinq.Memory.dll")]
+    [Arguments("net10.0", "DataLinq.SQLite", "compile", "lib/net10.0/_._")]
+    [Arguments("net11.0", "DataLinq.Testing", "runtime", "lib/net11.0/Other.dll")]
+    [Arguments("net10.0", "DataLinq", "runtime", null)]
+    [Arguments("net11.0", "DataLinq.Memory", "compile", null)]
+    public async Task AssetsTargets_RejectsMissingOrFallbackPrimaryAssembly(
+        string framework, string packageId, string group, string? selectedPath)
+    {
+        var targets = CreateAssetsTargets();
+        var package = targets[framework]![$"{packageId}/{CandidateVersion}"]!.AsObject();
+        if (selectedPath is null)
+            package.Remove(group);
+        else
+            package[group] = new JsonObject { [selectedPath] = new JsonObject() };
+        var findings = new List<PackageConsumerSmokeFinding>();
+
+        PackageConsumerSmokeRunner.ValidateAssetsTargets(
+            JsonSerializer.SerializeToElement(new { targets }), CandidateVersion, findings);
+
+        var finding = findings.Single();
+        await Assert.That(finding.Code).IsEqualTo($"assets-target-{group}-mismatch");
+        await Assert.That(finding.Message).Contains(framework).And.Contains($"{packageId}/{CandidateVersion}");
+    }
+
+    private static JsonObject CreateAssetsTargets()
+    {
+        var targets = new JsonObject();
+        foreach (var framework in new[] { "net10.0", "net11.0" })
+        {
+            var target = new JsonObject();
+            targets[framework] = target;
+            foreach (var id in new[] { "DataLinq", "DataLinq.Memory", "DataLinq.SQLite", "DataLinq.MySql", "DataLinq.Testing" })
+            {
+                var compileFolder = id == "DataLinq.MySql" ? "ref" : "lib";
+                target[$"{id}/{CandidateVersion}"] = new JsonObject
+                {
+                    ["type"] = "package",
+                    ["compile"] = new JsonObject { [$"{compileFolder}/{framework}/{id}.dll"] = new JsonObject() },
+                    ["runtime"] = new JsonObject { [$"lib/{framework}/{id}.dll"] = new JsonObject() }
+                };
+            }
+        }
+
+        return targets;
     }
 
     [Test]

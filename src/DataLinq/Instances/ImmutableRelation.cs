@@ -201,11 +201,7 @@ public partial class ImmutableRelation<T, TKey>(TKey foreignKey, IDataSourceAcce
         }
     }
 
-#if NET9_0_OR_GREATER
     protected readonly Lock loadLock = new();
-#else
-    protected readonly object loadLock = new();
-#endif
 
     /// <summary>
     /// Indexer to get an instance by its primary key.

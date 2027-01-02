@@ -24,7 +24,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: |
+            10.0.x
+            11.0.x
       - name: Restore workloads required by the solution
         run: dotnet workload restore src/DataLinq.sln --skip-manifest-update
       - name: Verify advisory and feed failure detection

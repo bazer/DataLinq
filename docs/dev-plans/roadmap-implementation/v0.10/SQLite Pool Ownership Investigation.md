@@ -1,5 +1,5 @@
 > [!WARNING]
-> This is diagnostic evidence for W0-F1. The upstream fix is merged and issue #39008 targets 10.0.13, but DataLinq still references the unchanged published driver. W0-F1 is not closed. The W2 continuation decision below permits provider development; SQLite acceptance and release approval still require corrected official dependency adoption and affected evidence reruns.
+> The 0.10 branch now uses the corrected SQLite packages. The [2027-01-02 rerun](#package-rerun-for-010) covers the original reproducer. W0-F1 remains open for integrated and frozen-candidate verification.
 
 # SQLite Pool Ownership Investigation
 
@@ -98,12 +98,19 @@ The raw archive is local only. The patch and standalone reproducer are tracked h
 
 The sealed archive predates upstream submission and retains the original draft without the subsequently requested AI disclosure. Its submission status is historical; the archive and its hashes remain unchanged. The tracked report above contains the submitted disclosure and current upstream links.
 
+## Package rerun for 0.10
+
+On 2027-01-02 the [standalone reproducer](evidence/sqlite-pool/upstream-issue.md#reproduction) ran on Linux x64 using SDK 11.0.101. Change only the project target and Microsoft.Data.Sqlite version to the matching row below. Keep SQLitePCLRaw.bundle_e_sqlite3 3.0.5 and run `dotnet run -c Release -- result.json 30000` in each isolated directory. Both packages contain the ownership ordering correction from [EF Core #39009](https://github.com/dotnet/efcore/pull/39009).
+
+| Runtime | Driver | Microsoft.Data.Sqlite archive SHA-256 | Microsoft.Data.Sqlite.Core archive SHA-256 |
+| --- | --- | --- | --- |
+| .NET 10.0.16 | 10.0.16 | `cb7b3e2f93f4835d03e3dbc49d43072115a831fa743a69b4ef09cce83ba51a89` | `d410ade3638a44449cd90ee01dd1db5c07f1cf1b0545ad8011682f7fe16e1d26` |
+| .NET 11.0.1 | 11.0.1 | `7061ae6e93b5f89cec9570249b43f9e18bca5d767b53d03fd30110c6250bbead` | `4bfef7526e9dfbd6edca7a762e11de850127aebfee3ba39465694885328767c2` |
+
+Each run completed 30,000 waves of 16 concurrent opens with zero duplicate live native handles and zero errors. The conditional second transaction never ran because no duplicates occurred. This stress result cannot rule out every interleaving. The original measurements below the September checkpoint retain their original driver identity.
+
 ## Remaining Integration Work
 
-1. Track official 10.0.13 servicing delivery for issue #39008 after the merged upstream fix. A milestone is not proof that a corrected package has been released.
-2. Obtain and pin a corrected official package. Record the actual version, upstream fix and package hashes; do not assume that the next version contains the correction.
-3. Make the DataLinq dependency update on `master`, test it, then merge it forward into `v0.10` under the accepted branch workflow. Preserve the published 0.9.2 compatibility baseline and original pre-async evidence.
-4. Rerun the published-package ownership/transaction reproducer, focused parallel transaction coverage, quick plan and full supported provider matrix. Rebuild and recapture affected package/consumer/performance evidence against a clean frozen candidate with the new dependency. Record the new dependency graph and exact evidence target rather than relabeling W0's old results.
-5. Close W0-F1 only when the dependency actually used by DataLinq is corrected and the required evidence passes. The accepted W2 continuation above permits provider development in the meantime without closing these gates.
-
-A DataLinq-only checkout lock would not protect raw Microsoft.Data.Sqlite callers sharing the same pool. Disabling pooling globally would change connection behavior and performance. Neither is silently introduced as a substitute for the driver fix. A temporary mitigation would require a separately reviewed implementation and measured consequences.
+1. Preserve the 0.9.2 baseline and W0 evidence. The 0.10 upgrade in [#269](https://github.com/bazer/DataLinq/issues/269) makes no servicing change to published 0.9.x packages.
+2. Repeat the ownership reproducer, focused parallel transaction tests, quick plan and full provider matrix during integration. Capture the dependency graph, packages, consumers and performance evidence again against the clean frozen candidate.
+3. Close W0-F1 only after the required evidence passes under [#106](https://github.com/bazer/DataLinq/issues/106).

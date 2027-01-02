@@ -1,4 +1,3 @@
-#if NET10_0
 using System.Collections.Concurrent;
 using System.Net.Http.Json;
 using DataLinq;
@@ -108,4 +107,3 @@ internal static class WebHostScenario
         Console.WriteLine("ASP.NET Core requests retained independent sessions, cancellation recovery and graceful shutdown ordering.");
     }
 }
-#endif

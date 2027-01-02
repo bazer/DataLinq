@@ -40,10 +40,6 @@
 		<InternalsVisibleTo Include="DataLinq.Generators.Tests" />
 	</ItemGroup>
 
-	<ItemGroup>
-		<AdditionalFiles Include="AnalyzerReleases.Shipped.md" />
-		<AdditionalFiles Include="AnalyzerReleases.Unshipped.md" />
-	</ItemGroup>
 	<Target Name="CopyAnalyzerDependencies" AfterTargets="Build">
 		<ItemGroup>
 			<!-- Visual Studio design-time analyzer loading is stricter than command-line builds.

@@ -29,7 +29,9 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: |
+            10.0.x
+            11.0.x
 
       - name: Prepare final-0.8 runtime target
         run: git worktree add --detach artifacts/benchmarks/targets/final-0.8 8bcfc770246f960e27a91e3046f19a76c3736217

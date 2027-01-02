@@ -78,9 +78,7 @@ using (var missing = new SQLiteDatabase<TestDb>($"Data Source={missingPath}", "m
 }
 Bindings.Registration();
 await HostScenarios.Run();
-#if NET10_0
 await HttpScenarios.Run();
-#endif
 if (args.Length > 0 && args[0] != "--isolated") ContractManifest.Write(args[0]);
 Console.WriteLine("W5 runtime and host consumer passed on " + RuntimeInformation.FrameworkDescription);
 

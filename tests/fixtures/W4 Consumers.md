@@ -1,6 +1,6 @@
 # W4 package consumers
 
-Use the [W3 package workflow](W3%20Consumers.md) for the locked 0.9.2 binary, public async, Memory-only and EF coexistence probes. W4 adds [session/registration/service](W4SessionConsumer/README.md) and [host/request/shutdown](W4HostConsumer/README.md) executables. Each targets .NET 8/9/10; only the net10 host target uses ASP.NET Core.
+Use the [W3 package workflow](W3%20Consumers.md) for the locked 0.9.2 binary, public async, Memory-only and EF coexistence probes. W4 adds [session/registration/service](W4SessionConsumer/README.md) and [host/request/shutdown](W4HostConsumer/README.md) executables. Each targets .NET 10 and 11; the host uses ASP.NET Core on both targets.
 
 Pack a fresh exact version using `publish-nuget.ps1 -PackOnly`. Build the Dev CLI non-incrementally on that clean commit before `package-report` and `api-report`; otherwise runner provenance is invalid even if package inspection passes. Preserve the raw API result and compare its exact diagnostics with the [accepted W3 dispositions](../../docs/dev-plans/roadmap-implementation/v0.10/W3%20Compatibility%20Evidence.md). No suppression should turn accepted exceptions into a blanket compatibility pass.
 
@@ -20,16 +20,14 @@ foreach ($fixture in 'AsyncPackageConsumer','AsyncMemoryConsumer','AsyncEfCoexis
     -CandidateDirectory artifacts/nuget-release/0.10.0-w4.002bf74b `
     -CandidateVersion $version `
     -BaselineDirectory artifacts/api-baseline/w0-20260916/0.9.2 `
-    -DotNet9 artifacts/runtimes/dotnet9-9.0.20/dotnet.exe `
     -OutputDirectory artifacts/w4-consumers/002bf74b/w3-reproduced
 
 .\tests\fixtures\Verify-W4ConsumerOutputs.ps1 `
     -CandidateDirectory artifacts/nuget-release/0.10.0-w4.002bf74b `
     -CandidateVersion $version `
-    -DotNet9 artifacts/runtimes/dotnet9-9.0.20/dotnet.exe `
     -OutputDirectory artifacts/w4-consumers/002bf74b/w4-reproduced
 ```
 
-Use fresh output directories. Retain restore/build logs separately; these trusted-development verifiers record source/assets/binary hashes but do not independently attest the compiler or source-to-binary build. Actual runtime-major checks prevent .NET 9 roll-forward from masquerading as .NET 9 execution. The W3 verifier retains the original nineteen generated async mutation declarations and separately checks W4's twenty additive overloads. Its linked baseline binding sources remain unchanged.
+Use fresh output directories. Retain restore/build logs separately; these trusted-development verifiers record source/assets/binary hashes but do not independently attest the compiler or source-to-binary build. The verifiers check the actual runtime major for each target. The W3 verifier retains the original nineteen generated async mutation declarations and separately checks W4's twenty additive overloads. Its linked baseline binding sources remain unchanged.
 
-The W4 verifier records six executions and the session fixture's compiled contracts. The W3 verifier records nine executions, unchanged baseline binaries and provider contracts. Repeat W3's intentional `ExpectAmbiguity=true` build and require only the expected `CS0121` CountAsync errors on all TFMs. See the [W4 contract record](../../test-infra/api-compatibility/w4/README.md) for exports and exact evidence identities.
+The W4 verifier records four executions and the session fixture's compiled contracts. The W3 verifier records six executions, unchanged baseline binaries and provider contracts. Repeat W3's intentional `ExpectAmbiguity=true` build and require only the expected `CS0121` CountAsync errors on all TFMs. See the [W4 contract record](../../test-infra/api-compatibility/w4/README.md) for exports and exact evidence identities.

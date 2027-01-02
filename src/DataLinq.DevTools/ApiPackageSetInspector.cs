@@ -19,7 +19,8 @@ public sealed record ApiPackageSetInspectionOptions(
     IReadOnlyCollection<string> ExpectedPackageIds,
     IReadOnlyDictionary<string, string>? LockedSha256ByPackageId = null,
     string? ExpectedRepositoryCommit = null,
-    string? ExpectedRepositoryUrl = null);
+    string? ExpectedRepositoryUrl = null,
+    bool UseLegacyFrameworks = false);
 
 public sealed record ApiPackageSetInspection(
     string PackageDirectory,
@@ -67,8 +68,7 @@ public static class ApiPackageSetInspector
         NuspecNamespace2013
     };
 
-    private static readonly IReadOnlyList<string> ExpectedTargetFrameworks =
-        PackageInspectionPolicy.PublicTargetFrameworks;
+    private static readonly string[] LegacyTargetFrameworks = ["net8.0", "net9.0", "net10.0"];
 
     private static readonly HashSet<string> LibraryPackageIds = PackageInspectionPolicy.PublicPackageIds
         .Where(static id => !id.Equals(PackageInspectionPolicy.CliPackageId, StringComparison.Ordinal))
@@ -117,8 +117,9 @@ public static class ApiPackageSetInspector
                 $"API package directory '{canonicalDirectory}' contains more than the {MaximumPackageArchives.ToString(CultureInfo.InvariantCulture)} archive inspection limit.");
         }
 
+        var frameworks = options.UseLegacyFrameworks ? LegacyTargetFrameworks : PackageInspectionPolicy.PublicTargetFrameworks;
         var inspectedPackages = packagePaths
-            .Select(InspectPackage)
+            .Select(path => InspectPackage(path, frameworks))
             .ToArray();
         var issues = inspectedPackages
             .SelectMany(static package => package.Issues)
@@ -158,7 +159,7 @@ public static class ApiPackageSetInspector
             Array.AsReadOnly(packages));
     }
 
-    private static InspectedPackage InspectPackage(string packagePath)
+    private static InspectedPackage InspectPackage(string packagePath, IReadOnlyList<string> frameworks)
     {
         var canonicalPath = Path.GetFullPath(packagePath);
         RejectReparsePointTraversal(canonicalPath, "package archive");
@@ -227,7 +228,7 @@ public static class ApiPackageSetInspector
                 issues.Add($"Package '{metadata.Id}' is missing its nuspec repository commit.");
 
             var primaryAssets = IsSupportedPackageId(metadata.Id)
-                ? InspectPrimaryAssets(metadata.Id, entries, issues)
+                ? InspectPrimaryAssets(metadata.Id, entries, frameworks, issues)
                 : [];
 
             return new InspectedPackage(
@@ -384,20 +385,21 @@ public static class ApiPackageSetInspector
     private static IReadOnlyList<ApiPackagePrimaryAsset> InspectPrimaryAssets(
         string packageId,
         IReadOnlyList<NormalizedArchiveEntry> entries,
+        IReadOnlyList<string> frameworks,
         ICollection<string> issues)
     {
         var canonicalAssemblyName = packageId.Equals(CliPackageId, StringComparison.OrdinalIgnoreCase)
             ? CliPackageId
             : CanonicalLibraryPackageId(packageId);
-        var allowedPrimaryPaths = ExpectedTargetFrameworks
+        var allowedPrimaryPaths = frameworks
             .SelectMany(targetFramework => GetAllowedPrimaryAssetPaths(packageId, targetFramework))
             .ToHashSet(StringComparer.Ordinal);
         var primaryAssets = new List<ApiPackagePrimaryAsset>();
 
         if (!packageId.Equals(CliPackageId, StringComparison.OrdinalIgnoreCase))
-            ValidateReferenceAssetGroups(packageId, entries, issues);
+            ValidateReferenceAssetGroups(packageId, entries, frameworks, issues);
 
-        foreach (var targetFramework in ExpectedTargetFrameworks)
+        foreach (var targetFramework in frameworks)
         {
             var expectedPath = GetSelectedPrimaryAssetPath(packageId, targetFramework, entries);
             var matches = entries
@@ -444,7 +446,7 @@ public static class ApiPackageSetInspector
                      !allowedPrimaryPaths.Contains(entry.NormalizedPath)))
         {
             issues.Add(
-                $"Package '{packageId}' contains unexpected primary managed asset '{unexpected.NormalizedPath}'; exact TFMs are {string.Join(", ", ExpectedTargetFrameworks)}.");
+                $"Package '{packageId}' contains unexpected primary managed asset '{unexpected.NormalizedPath}'; exact TFMs are {string.Join(", ", frameworks)}.");
         }
 
         return primaryAssets;
@@ -480,6 +482,7 @@ public static class ApiPackageSetInspector
     private static void ValidateReferenceAssetGroups(
         string packageId,
         IReadOnlyList<NormalizedArchiveEntry> entries,
+        IReadOnlyList<string> frameworks,
         ICollection<string> issues)
     {
         foreach (var entry in entries.Where(static entry =>
@@ -494,10 +497,10 @@ public static class ApiPackageSetInspector
                 continue;
             }
 
-            if (!ExpectedTargetFrameworks.Contains(segments[1], StringComparer.Ordinal))
+            if (!frameworks.Contains(segments[1], StringComparer.Ordinal))
             {
                 issues.Add(
-                    $"Package '{packageId}' contains unsupported reference-asset group 'ref/{segments[1]}'; exact ref groups are {string.Join(", ", ExpectedTargetFrameworks)} so NuGet compile fallback is unambiguous.");
+                    $"Package '{packageId}' contains unsupported reference-asset group 'ref/{segments[1]}'; exact ref groups are {string.Join(", ", frameworks)} so NuGet compile fallback is unambiguous.");
             }
         }
     }

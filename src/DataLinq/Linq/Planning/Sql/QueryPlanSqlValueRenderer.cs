@@ -14,7 +14,7 @@ internal sealed class QueryPlanSqlValueRenderer(
     QueryPlanBindingValues bindingValues,
     QueryPlanDerivedColumnMap? derivedColumns = null)
 {
-    // This is the complete char.IsWhiteSpace set for the supported .NET 8-10 targets.
+    // This is the complete char.IsWhiteSpace set for the supported .NET 10 and 11 targets.
     // Fixed literals keep SQL generation deterministic and avoid provider TRIM/regex semantics.
     internal const string ClrWhitespaceCharacters =
         "\u0009\u000A\u000B\u000C\u000D\u0020\u0085\u00A0\u1680" +

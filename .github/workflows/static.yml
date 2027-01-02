@@ -34,7 +34,9 @@ jobs:
       - name: Set up .NET Core
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '10.x.x'
+          dotnet-version: |
+            10.0.x
+            11.0.x
       - name: Build source generators for DocFX
         run: dotnet build src/DataLinq.Generators/DataLinq.Generators.csproj --configuration Release
       - name: Install DocFX

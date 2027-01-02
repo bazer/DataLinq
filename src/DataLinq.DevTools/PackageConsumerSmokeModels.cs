@@ -38,7 +38,7 @@ public sealed record PackageConsumerSmokeReport(
     IReadOnlyList<PackageConsumerCandidatePackage> CandidatePackages,
     IReadOnlyList<PackageConsumerCommandReport> Commands,
     IReadOnlyList<PackageConsumerResolvedPackage> ResolvedPackages,
-    PackageConsumerExecutionReport? Execution,
+    IReadOnlyList<PackageConsumerExecutionReport> Executions,
     PackageConsumerGeneratedSourceReport GeneratedSource,
     IReadOnlyList<PackageConsumerSmokeFinding> Findings,
     PackageConsumerSmokeSummary Summary)
@@ -118,7 +118,7 @@ public sealed record PackageConsumerGeneratedSourceReport(
     IReadOnlyList<string> MatchingFiles)
 {
     public bool Passed => MutableModelFound && DatabaseFound &&
-                          TargetFrameworks.Count == 3 &&
+                          TargetFrameworks.Select(static target => target.TargetFramework).SequenceEqual(PackageInspectionPolicy.PublicTargetFrameworks) &&
                           TargetFrameworks.All(static target => target.Passed);
 
     public IReadOnlyList<PackageConsumerGeneratedSourceTargetReport> TargetFrameworks { get; init; } = [];

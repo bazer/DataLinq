@@ -23,6 +23,38 @@ jobs:
   dependency-audit:
     uses: ./.github/workflows/dependency-audit.yml
 
+  packages:
+    name: Package consumers (.NET 10 and 11)
+    runs-on: ubuntu-latest
+    env:
+      CANDIDATE: 0.10.0-ci.${{ github.run_id }}.${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Pack all public packages without publishing
+        shell: pwsh
+        run: ./publish-nuget.ps1 -PackOnly -Version $env:CANDIDATE -PackageOutputPath artifacts/ci-feed
+      - name: Inspect packages and run both target frameworks
+        run: |
+          dotnet build src/DataLinq.Dev.CLI -c Release
+          for command in package-report package-smoke; do
+            dotnet run --project src/DataLinq.Dev.CLI -c Release --no-build -- "$command" --package-dir artifacts/ci-feed --version "$CANDIDATE"
+          done
+      - name: Check the packed generator with the .NET 10 compiler
+        run: |
+          mkdir "$RUNNER_TEMP/consumer"
+          cp test-infra/package-consumer/*.{cs,csproj} "$RUNNER_TEMP/consumer"
+          cd "$RUNNER_TEMP/consumer"
+          dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
+          dotnet build -c Release -p:TargetFrameworks=net10.0 -p:DataLinqCandidateVersion="$CANDIDATE" -p:RestoreAdditionalProjectSources="$GITHUB_WORKSPACE/artifacts/ci-feed"
+          dotnet bin/Release/net10.0/DataLinq.PackageConsumer.dll
+
   smoke:
     name: Smoke (no Podman)
     runs-on: ubuntu-latest
@@ -81,16 +113,18 @@ jobs:
   required:
     name: Latest required gate
     if: always()
-    needs: [smoke, local, latest-servers, dependency-audit]
+    needs: [smoke, local, latest-servers, dependency-audit, packages]
     runs-on: ubuntu-latest
     steps:
       - name: Require every lane
         env:
+          PACKAGE_RESULT: ${{ needs.packages.result }}
           SMOKE_RESULT: ${{ needs.smoke.result }}
           LOCAL_RESULT: ${{ needs.local.result }}
           SERVER_RESULT: ${{ needs.latest-servers.result }}
           AUDIT_RESULT: ${{ needs.dependency-audit.result }}
         run: |
+          test "$PACKAGE_RESULT" = success
           test "$SMOKE_RESULT" = success
           test "$LOCAL_RESULT" = success
           test "$SERVER_RESULT" = success

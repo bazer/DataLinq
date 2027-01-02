@@ -2,6 +2,10 @@
 
 Resolution of [review finding F29](https://github.com/bazer/DataLinq/blob/d172a43b/docs/dev-plans/Codebase%20Review%202026-09-04.md#f29). The native varargs warnings remain visible. The generated in-memory SQLite browser path avoids the warned entry points; native extension loading and direct SQLitePCLRaw configuration calls are outside this verified boundary.
 
+## 0.10 verification
+
+The 0.10 browser projects target .NET 11 with Microsoft.Data.Sqlite 11.0.1 and SQLitePCLRaw.bundle_e_sqlite3 3.0.5. SDK 11 still warns about the native `sqlite3_config` and `sqlite3_db_config` varargs imports (WASM0001). Keep both warnings visible. Run the generated SQLite browser scenarios with and without AOT on the candidate and check the CRUD and rollback markers. The earlier dependency audit below describes the 0.9 graph.
+
 ## Exact dependency and call-path audit
 
 The tested browser assets resolve Microsoft.Data.Sqlite/Core 10.0.11, SQLitePCLRaw core/config/provider/bundle 3.0.5, and the native SQLite package 3.53.4. Builds use .NET SDK 10.0.400 and WebAssembly workload assets 10.0.11.

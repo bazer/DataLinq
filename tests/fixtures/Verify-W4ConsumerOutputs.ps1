@@ -2,7 +2,6 @@
 param(
     [Parameter(Mandatory)][string]$CandidateDirectory,
     [Parameter(Mandatory)][string]$CandidateVersion,
-    [Parameter(Mandatory)][string]$DotNet9,
     [Parameter(Mandatory)][string]$OutputDirectory
 )
 
@@ -11,7 +10,6 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $candidate = (Resolve-Path -LiteralPath $CandidateDirectory).Path
-$runtime9 = (Resolve-Path -LiteralPath $DotNet9).Path
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $output) { throw 'Use a fresh output directory.' }
 New-Item -ItemType Directory -Path $output | Out-Null
@@ -27,7 +25,7 @@ try {
         $root = Join-Path $PSScriptRoot $fixture
         $assetsPath = Join-Path $root 'obj/project.assets.json'
         $assets = Get-Content -LiteralPath $assetsPath -Raw | ConvertFrom-Json -AsHashtable
-        if ($assets.targets.Count -ne 3) { throw "$fixture must resolve exactly three TFMs." }
+        if ($assets.targets.Count -ne 2) { throw "$fixture must resolve exactly two TFMs." }
         $inputs.Add(@{ Path = $assetsPath; Sha256 = Hash $assetsPath })
         foreach ($key in $assets.libraries.Keys | Where-Object { $_ -match '^DataLinq(?:\.[^/]+)?/' }) {
             $id, $version = $key.Split('/')
@@ -40,12 +38,11 @@ try {
             if ((Hash $matches[0]) -ne (Hash $archive)) { throw "Restored bytes differ: $key." }
             $packages.Add(@{ Fixture = $fixture; Id = $id; Version = $version; Sha256 = Hash $archive })
         }
-        foreach ($tfm in 'net8.0','net9.0','net10.0') {
+        foreach ($tfm in 'net10.0', 'net11.0') {
             $graph = $assets.targets[$tfm]
             if (!$graph -or $graph.Values.Where({ $_.type -ne 'package' }).Count) { throw "$fixture/$tfm has a missing or non-package graph." }
             $asyncLinq = @($graph.Keys | Where-Object { $_ -like 'System.Linq.AsyncEnumerable/*' })
-            if (($tfm -eq 'net10.0' -and $asyncLinq.Count) -or
-                ($tfm -ne 'net10.0' -and ($asyncLinq.Count -ne 1 -or $asyncLinq[0] -ne 'System.Linq.AsyncEnumerable/10.0.12'))) {
+            if ($asyncLinq.Count) {
                 throw "Unexpected async LINQ graph: $fixture/$tfm."
             }
             $dll = Join-Path $root "bin/Release/$tfm/$fixture.dll"
@@ -61,8 +58,7 @@ try {
             $arguments = @($dll)
             if ($fixture -eq 'W4SessionConsumer') { $arguments += Join-Path $output "contract-$tfm.json" }
             $log = Join-Path $output "$fixture-$tfm.log"
-            if ($tfm -eq 'net9.0') { $lines = @(& $runtime9 @arguments 2>&1) }
-            else { $lines = @(& (Join-Path $repo 'scripts/dotnet-sandbox.ps1') @arguments 2>&1) }
+            $lines = @(& dotnet @arguments 2>&1)
             $exit = $LASTEXITCODE
             $lines | Set-Content -LiteralPath $log
             $major = $tfm.Substring(3).Split('.')[0]

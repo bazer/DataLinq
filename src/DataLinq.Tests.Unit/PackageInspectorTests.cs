@@ -33,9 +33,9 @@ public class PackageInspectorTests
         await Assert.That(string.Join("|", PackageInspectionPolicy.RuntimePackageIds)).IsEqualTo(
             "DataLinq|DataLinq.SQLite|DataLinq.MySql|DataLinq.Memory|DataLinq.Testing");
         await Assert.That(string.Join("|", PackageInspectionPolicy.PublicTargetFrameworks)).IsEqualTo(
-            "net8.0|net9.0|net10.0");
+            "net10.0|net11.0");
         await Assert.That(string.Join("|", PackageInspectionPolicy.MemoryTargetFrameworks)).IsEqualTo(
-            "net8.0|net9.0|net10.0");
+            "net10.0|net11.0");
         await Assert.That(PackageInspectionPolicy.CorePackageId).IsEqualTo("DataLinq");
         await Assert.That(PackageInspectionPolicy.SQLitePackageId).IsEqualTo("DataLinq.SQLite");
         await Assert.That(PackageInspectionPolicy.MySqlPackageId).IsEqualTo("DataLinq.MySql");
@@ -93,9 +93,26 @@ public class PackageInspectorTests
         await Assert.That(memory.SymbolPackageId).IsEqualTo(PackageInspectionPolicy.MemoryPackageId);
         await Assert.That(memory.SymbolPackageVersion).IsEqualTo(CandidateVersion);
         await Assert.That(memory.PayloadTokenMatches).IsEmpty();
-        await Assert.That(memory.ManagedAssemblies.Count).IsEqualTo(3);
+        await Assert.That(memory.ManagedAssemblies.Count).IsEqualTo(2);
         await Assert.That(memory.ManagedAssemblies.All(static assembly =>
             assembly.AssemblyName == PackageInspectionPolicy.MemoryPackageId && assembly.Error is null)).IsTrue();
+    }
+
+    [Test]
+    [Arguments("DataLinq.Generators.dll")]
+    [Arguments("DataLinq.Generators.deps.json")]
+    [Arguments("ThrowAway.dll")]
+    public async Task Inspector_RequiresEachGeneratorFile(string file)
+    {
+        using var fixture = new PackageFixture();
+        var core = CreateCorePackage();
+        var files = core.PackageFiles.ToDictionary(pair => pair.Key, pair => pair.Value);
+        files.Remove($"analyzers/dotnet/cs/{file}");
+        fixture.Write(core with { PackageFiles = files }, CreateMemoryPackage());
+
+        var report = fixture.Inspect();
+        await Assert.That(Findings(report, PackageInspectionFindingKind.MissingAnalyzerAsset).Single().Message).Contains(file);
+        await Assert.That(report.Summary.HasHardFailures).IsTrue();
     }
 
     [Test]
@@ -173,12 +190,10 @@ public class PackageInspectorTests
             PackageFiles = Files(
                 ("LICENSE.md", "license"),
                 ("README.md", "readme"),
-                ("lib/net8.0/DataLinq.Memory.dll", ""),
                 ("lib/net10.0/DataLinq.Memory.dll", ""),
                 ("lib/netstandard2.0/DataLinq.Memory.dll", "")),
             SymbolFiles =
             [
-                "lib/net8.0/DataLinq.Memory.pdb",
                 "lib/net10.0/DataLinq.Memory.pdb",
                 "lib/netstandard2.0/DataLinq.Memory.pdb"
             ]
@@ -192,11 +207,11 @@ public class PackageInspectorTests
 
         await Assert.That(missing.Any(static finding =>
             finding.Message.Contains("runtime assembly", StringComparison.Ordinal) &&
-            finding.Message.Contains("net9.0", StringComparison.Ordinal)))
+            finding.Message.Contains("net11.0", StringComparison.Ordinal)))
             .IsTrue();
         await Assert.That(missing.Any(static finding =>
             finding.Message.Contains("symbol", StringComparison.OrdinalIgnoreCase) &&
-            finding.Message.Contains("net9.0", StringComparison.Ordinal)))
+            finding.Message.Contains("net11.0", StringComparison.Ordinal)))
             .IsTrue();
         await Assert.That(unexpectedRuntime.Any(static finding =>
             finding.Message.Contains("netstandard2.0/DataLinq.Memory.dll", StringComparison.Ordinal)))
@@ -215,9 +230,8 @@ public class PackageInspectorTests
             DependencyGroups =
             [
                 new DependencyGroupSpec(
-                    "net8.0",
+                    "net10.0",
                     [new DependencySpec(PackageInspectionPolicy.CorePackageId, "0.9.0-preview.wrong", "all")]),
-                new DependencyGroupSpec("net10.0", []),
                 new DependencyGroupSpec(
                     "netstandard2.0",
                     [new DependencySpec(PackageInspectionPolicy.CorePackageId, CandidateVersion, "Build,Analyzers")])
@@ -228,15 +242,28 @@ public class PackageInspectorTests
         var report = fixture.Inspect();
 
         await Assert.That(Findings(report, PackageInspectionFindingKind.MissingDependencyGroup).Single().TargetFramework)
-            .IsEqualTo("net9.0");
+            .IsEqualTo("net11.0");
         await Assert.That(Findings(report, PackageInspectionFindingKind.UnexpectedDependencyGroup).Single().TargetFramework)
             .IsEqualTo("netstandard2.0");
+        await Assert.That(Findings(report, PackageInspectionFindingKind.PackageDependencyVersionMismatch).Single().TargetFramework)
+            .IsEqualTo("net10.0");
+        await Assert.That(Findings(report, PackageInspectionFindingKind.PackageDependencyExclusionMismatch).Single().TargetFramework)
+            .IsEqualTo("net10.0");
+    }
+
+    [Test]
+    public async Task Inspector_RejectsMemoryDependencyGroupWithoutCore()
+    {
+        using var fixture = new PackageFixture();
+        var groups = CreateMemoryDependencyGroups()
+            .Select(group => group.TargetFramework == "net10.0" ? group with { Dependencies = [] } : group)
+            .ToArray();
+        fixture.Write(CreateCorePackage(), CreateMemoryPackage() with { DependencyGroups = groups });
+
+        var report = fixture.Inspect();
+
         await Assert.That(Findings(report, PackageInspectionFindingKind.MissingRequiredPackageDependency).Single().TargetFramework)
             .IsEqualTo("net10.0");
-        await Assert.That(Findings(report, PackageInspectionFindingKind.PackageDependencyVersionMismatch).Single().TargetFramework)
-            .IsEqualTo("net8.0");
-        await Assert.That(Findings(report, PackageInspectionFindingKind.PackageDependencyExclusionMismatch).Single().TargetFramework)
-            .IsEqualTo("net8.0");
     }
 
     [Test]
@@ -244,7 +271,7 @@ public class PackageInspectorTests
     {
         using var fixture = new PackageFixture();
         var groups = CreateMemoryDependencyGroups()
-            .Select(group => group.TargetFramework == "net9.0"
+            .Select(group => group.TargetFramework == "net11.0"
                 ? group with
                 {
                     Dependencies =
@@ -260,9 +287,9 @@ public class PackageInspectorTests
         var report = fixture.Inspect();
 
         await Assert.That(Findings(report, PackageInspectionFindingKind.UnexpectedPackageDependency).Single().TargetFramework)
-            .IsEqualTo("net9.0");
+            .IsEqualTo("net11.0");
         await Assert.That(Findings(report, PackageInspectionFindingKind.BannedRuntimeDependency).Single().TargetFramework)
-            .IsEqualTo("net9.0");
+            .IsEqualTo("net11.0");
         await Assert.That(report.Summary.HasHardFailures).IsTrue();
     }
 
@@ -272,7 +299,7 @@ public class PackageInspectorTests
         using var fixture = new PackageFixture();
         var files = MemoryPackageFiles();
         files["content/DataLinq.SQLite.marker"] = [];
-        files["lib/net9.0/DataLinq.Memory.dll"] = BannedTokenMemoryAssembly.Value;
+        files["lib/net11.0/DataLinq.Memory.dll"] = BannedTokenMemoryAssembly.Value;
         fixture.Write(CreateCorePackage(), CreateMemoryPackage() with { PackageFiles = files });
 
         var report = fixture.Inspect();
@@ -281,7 +308,7 @@ public class PackageInspectorTests
         await Assert.That(memory.PayloadTokenMatches.Select(static match => match.Token))
             .Contains("MySqlConnector");
         await Assert.That(memory.PayloadTokenMatches.Single(static match => match.Token == "MySqlConnector").Asset)
-            .IsEqualTo("lib/net9.0/DataLinq.Memory.dll");
+            .IsEqualTo("lib/net11.0/DataLinq.Memory.dll");
         await Assert.That(Findings(report, PackageInspectionFindingKind.BannedRuntimeAsset).Count)
             .IsEqualTo(2);
     }
@@ -295,7 +322,7 @@ public class PackageInspectorTests
         files["runtimes/win-x64/native/accidental.dll"] = [];
         files["build/DataLinq.Memory.targets"] = [];
         files["buildTransitive/DataLinq.Memory.targets"] = [];
-        files["tools/net8.0/any/DataLinq.Memory.dll"] = [];
+        files["tools/net10.0/any/DataLinq.Memory.dll"] = [];
         files["native/accidental.so"] = [];
         fixture.Write(CreateCorePackage(), CreateMemoryPackage() with { PackageFiles = files });
 
@@ -310,7 +337,7 @@ public class PackageInspectorTests
                 "runtimes/win-x64/native/accidental.dll",
                 "build/DataLinq.Memory.targets",
                 "buildTransitive/DataLinq.Memory.targets",
-                "tools/net8.0/any/DataLinq.Memory.dll",
+                "tools/net10.0/any/DataLinq.Memory.dll",
                 "native/accidental.so"
             ]);
         await Assert.That(report.Summary.HasHardFailures).IsTrue();
@@ -373,18 +400,18 @@ public class PackageInspectorTests
     {
         using var fixture = new PackageFixture();
         var files = MemoryPackageFiles();
-        files["lib/net9.0/DataLinq.Memory.dll"] = Bytes("MZnative-payload-without-cli-metadata");
+        files["lib/net11.0/DataLinq.Memory.dll"] = Bytes("MZnative-payload-without-cli-metadata");
         fixture.Write(CreateCorePackage(), CreateMemoryPackage() with { PackageFiles = files });
 
         var report = fixture.Inspect();
         var memory = report.Packages.Single(static package => package.Id == PackageInspectionPolicy.MemoryPackageId);
         var inspection = memory.ManagedAssemblies.Single(static assembly =>
-            assembly.Asset == "lib/net9.0/DataLinq.Memory.dll");
+            assembly.Asset == "lib/net11.0/DataLinq.Memory.dll");
         var finding = Findings(report, PackageInspectionFindingKind.InvalidManagedAssembly).Single();
 
         await Assert.That(inspection.AssemblyName).IsNull();
         await Assert.That(inspection.Error).IsNotNull();
-        await Assert.That(finding.Message).Contains("lib/net9.0/DataLinq.Memory.dll");
+        await Assert.That(finding.Message).Contains("lib/net11.0/DataLinq.Memory.dll");
         await Assert.That(finding.Message).Contains("not a valid managed assembly");
         await Assert.That(report.Summary.HasHardFailures).IsTrue();
     }
@@ -462,16 +489,108 @@ public class PackageInspectorTests
     }
 
     [Test]
+    [Arguments("DataLinq", "lib/net10.0/DataLinq.dll")]
+    [Arguments("DataLinq.SQLite", "lib/net11.0/DataLinq.SQLite.dll")]
+    [Arguments("DataLinq.MySql", "lib/net11.0/DataLinq.MySql.dll")]
+    [Arguments("DataLinq.Memory", "lib/net10.0/DataLinq.Memory.dll")]
+    [Arguments("DataLinq.Testing", "lib/net11.0/DataLinq.Testing.dll")]
+    [Arguments("DataLinq.Tools", "lib/net10.0/DataLinq.Tools.dll")]
+    [Arguments("DataLinq.CLI", "tools/net11.0/any/DataLinq.CLI.dll")]
+    public async Task Inspector_RejectsMissingPrimaryAssemblyDespiteOtherFramework(string id, string path)
+    {
+        using var fixture = new PackageFixture(packageSourceUnderArtifacts: true);
+        fixture.Write(CreateCanonicalPackages());
+        using (var archive = fixture.OpenPackageForUpdate(id))
+            archive.Entries.Single(entry => entry.FullName == path).Delete();
+
+        var report = InspectCandidate(fixture);
+
+        await Assert.That(report.Outcome).IsEqualTo(PackageInspectionOutcome.Failed);
+        await Assert.That(report.ValidForEvidence).IsFalse();
+        var finding = Findings(report, PackageInspectionFindingKind.MissingRequiredPackageAsset).Single();
+        await Assert.That(finding.PackageId).IsEqualTo(id);
+        await Assert.That(finding.Message).Contains(path);
+        await Assert.That(finding.IsHardFailure).IsTrue();
+    }
+
+    [Test]
+    [Arguments("DataLinq.Tools", "lib/net9.0/DataLinq.Tools.dll")]
+    [Arguments("DataLinq.CLI", "tools/net12.0/any/DataLinq.CLI.dll")]
+    public async Task Inspector_RejectsUnexpectedPrimaryTarget(string id, string path)
+    {
+        using var fixture = new PackageFixture(packageSourceUnderArtifacts: true);
+        fixture.Write(CreateCanonicalPackages());
+        using (var archive = fixture.OpenPackageForUpdate(id))
+        using (var stream = archive.CreateEntry(path).Open())
+            stream.Write(PublicAssemblies.Value[(id, "net10.0")]);
+
+        var report = InspectCandidate(fixture);
+
+        await Assert.That(report.ValidForEvidence).IsFalse();
+        var finding = Findings(report, PackageInspectionFindingKind.UnexpectedPackageAsset).Single();
+        await Assert.That(finding.Message).Contains(path);
+        await Assert.That(finding.IsHardFailure).IsTrue();
+    }
+
+    [Test]
+    [Arguments("DataLinq.MySql", "lib/net11.0/DataLinq.MySql.dll")]
+    [Arguments("DataLinq.Memory", "lib/net11.0/DataLinq.Memory.dll")]
+    [Arguments("DataLinq.CLI", "tools/net11.0/any/DataLinq.CLI.dll")]
+    public async Task Inspector_RejectsNet10AssemblyInNet11Folder(string id, string path)
+    {
+        using var fixture = new PackageFixture(packageSourceUnderArtifacts: true);
+        fixture.Write(CreateCanonicalPackages());
+        using (var archive = fixture.OpenPackageForUpdate(id))
+        {
+            archive.GetEntry(path)!.Delete();
+            using var stream = archive.CreateEntry(path).Open();
+            stream.Write(PublicAssemblies.Value[(id, "net10.0")]);
+        }
+
+        var report = InspectCandidate(fixture);
+
+        await Assert.That(report.ValidForEvidence).IsFalse();
+        var finding = Findings(report, PackageInspectionFindingKind.InvalidManagedAssembly).Single();
+        await Assert.That(finding.Message).Contains(path);
+        await Assert.That(finding.Message).Contains(".NETCoreApp,Version=v10.0");
+        await Assert.That(finding.IsHardFailure).IsTrue();
+    }
+
+    [Test]
+    public async Task Inspector_RejectsDependencyRenamedToPrimaryAssembly()
+    {
+        using var fixture = new PackageFixture(packageSourceUnderArtifacts: true);
+        fixture.Write(CreateCanonicalPackages());
+        const string path = "tools/net11.0/any/DataLinq.CLI.dll";
+        using (var archive = fixture.OpenPackageForUpdate("DataLinq.CLI"))
+        {
+            archive.GetEntry(path)!.Delete();
+            using var stream = archive.CreateEntry(path).Open();
+            stream.Write(PublicAssemblies.Value[("DataLinq", "net11.0")]);
+        }
+
+        var report = InspectCandidate(fixture);
+
+        await Assert.That(report.ValidForEvidence).IsFalse();
+        var finding = Findings(report, PackageInspectionFindingKind.InvalidManagedAssembly).Single();
+        await Assert.That(finding.Message).Contains(path);
+        await Assert.That(finding.IsHardFailure).IsTrue();
+    }
+
+    private static PackageInspectionReport InspectCandidate(PackageFixture fixture) =>
+        fixture.Inspect(
+            expectedVersion: CandidateVersion,
+            expectedPackageIds: PackageInspectionPolicy.PublicPackageIds.ToHashSet(StringComparer.OrdinalIgnoreCase),
+            runtimePackageIds: PackageInspectionPolicy.RuntimePackageIds.ToHashSet(StringComparer.OrdinalIgnoreCase),
+            cleanRunner: true);
+
+    [Test]
     public async Task Inspector_CanonicalStrictCandidateProducesManifestReadyEvidence()
     {
         using var fixture = new PackageFixture(packageSourceUnderArtifacts: true);
         fixture.Write(CreateCanonicalPackages());
 
-        var report = fixture.Inspect(
-            expectedVersion: CandidateVersion,
-            expectedPackageIds: PackageInspectionPolicy.PublicPackageIds.ToHashSet(StringComparer.OrdinalIgnoreCase),
-            runtimePackageIds: PackageInspectionPolicy.RuntimePackageIds.ToHashSet(StringComparer.OrdinalIgnoreCase),
-            cleanRunner: true);
+        var report = InspectCandidate(fixture);
 
         await Assert.That(report.Outcome).IsEqualTo(PackageInspectionOutcome.Passed);
         await Assert.That(report.Findings).IsEmpty();
@@ -728,9 +847,10 @@ public class PackageInspectorTests
             PackageFiles = Files(
                 ("LICENSE.md", "license"),
                 ("README.md", "readme"),
-                ("lib/net8.0/DataLinq.dll", "changed bytes"),
-                ("lib/net9.0/DataLinq.dll", ""),
-                ("lib/net10.0/DataLinq.dll", ""),
+                ("lib/net10.0/DataLinq.dll", "changed bytes"),
+                ("lib/net11.0/DataLinq.dll", ""),
+                ("analyzers/dotnet/cs/DataLinq.Generators.deps.json", "{}"),
+                ("analyzers/dotnet/cs/ThrowAway.dll", ""),
                 ("analyzers/dotnet/cs/DataLinq.Generators.dll", ""))
         };
         second.Write(changedCore);
@@ -1149,16 +1269,16 @@ public class PackageInspectorTests
             Files(
                 ("LICENSE.md", "license"),
                 ("README.md", "readme"),
-                ("lib/net8.0/DataLinq.dll", ""),
-                ("lib/net9.0/DataLinq.dll", ""),
                 ("lib/net10.0/DataLinq.dll", ""),
+                ("lib/net11.0/DataLinq.dll", ""),
+                ("analyzers/dotnet/cs/DataLinq.Generators.deps.json", "{}"),
+                ("analyzers/dotnet/cs/ThrowAway.dll", ""),
                 ("analyzers/dotnet/cs/DataLinq.Generators.dll", "")),
             PackageInspectionPolicy.CorePackageId,
             version,
             [
-                "lib/net8.0/DataLinq.pdb",
-                "lib/net9.0/DataLinq.pdb",
-                "lib/net10.0/DataLinq.pdb"
+                "lib/net10.0/DataLinq.pdb",
+                "lib/net11.0/DataLinq.pdb"
             ]);
 
     private static PackageDefinition CreateMemoryPackage(string version = CandidateVersion) =>
@@ -1197,21 +1317,39 @@ public class PackageInspectorTests
             Files(
                 ("LICENSE.md", "license"),
                 ("README.md", "readme"),
-                ($"lib/net8.0/{packageId}.dll", packageId)),
+                ($"lib/net10.0/{packageId}.dll", packageId)),
             packageId,
             version,
-            [$"lib/net8.0/{packageId}.pdb"]);
+            [$"lib/net10.0/{packageId}.pdb"]);
+
+    private static readonly Lazy<Dictionary<(string Id, string Framework), byte[]>> PublicAssemblies = new(() =>
+        (from id in PackageInspectionPolicy.PublicPackageIds
+         from framework in PackageInspectionPolicy.PublicTargetFrameworks
+         select (id, framework)).ToDictionary(key => key, key => EmitManagedAssembly(key.id,
+             $"[assembly: System.Runtime.Versioning.TargetFramework(\".NETCoreApp,Version=v{key.framework[3..]}\", FrameworkDisplayName = \".NET\")]")));
 
     private static PackageDefinition[] CreateCanonicalPackages() =>
-    [
-        CreateCorePackage(),
-        CreateStandardPackage(PackageInspectionPolicy.SQLitePackageId),
-        CreateStandardPackage(PackageInspectionPolicy.MySqlPackageId),
-        CreateMemoryPackage(),
-        CreateStandardPackage(PackageInspectionPolicy.CliPackageId),
-        CreateStandardPackage(PackageInspectionPolicy.ToolsPackageId),
-        CreateStandardPackage(PackageInspectionPolicy.TestingPackageId)
-    ];
+        PackageInspectionPolicy.PublicPackageIds.Select(id =>
+        {
+            var package = id switch
+            {
+                PackageInspectionPolicy.MemoryPackageId => CreateMemoryPackage(),
+                PackageInspectionPolicy.CorePackageId => CreateCorePackage(),
+                _ => CreateStandardPackage(id)
+            };
+            var files = new Dictionary<string, byte[]>(package.PackageFiles);
+            files.Remove($"lib/net10.0/{id}.dll");
+            var symbols = new List<string>();
+            foreach (var framework in new[] { "net10.0", "net11.0" })
+            {
+                var folder = id == PackageInspectionPolicy.CliPackageId ? $"tools/{framework}/any" : $"lib/{framework}";
+                files[$"{folder}/{id}.dll"] = PublicAssemblies.Value[(id, framework)];
+                symbols.Add($"{folder}/{id}.pdb");
+                if (id == PackageInspectionPolicy.CliPackageId)
+                    files[$"{folder}/DataLinq.dll"] = PublicAssemblies.Value[("DataLinq", framework)];
+            }
+            return package with { PackageFiles = files, SymbolFiles = symbols };
+        }).ToArray();
 
     private static PackageDefinition CreateIncompleteUnexpectedPackage(string packageId) =>
         new(
@@ -1229,7 +1367,7 @@ public class PackageInspectorTests
             Files(),
             packageId,
             CandidateVersion,
-            [$"lib/net8.0/{packageId}.pdb"]);
+            [$"lib/net10.0/{packageId}.pdb"]);
 
     private static IReadOnlyList<DependencyGroupSpec> CreateMemoryDependencyGroups(
         string version = CandidateVersion) =>
@@ -1336,6 +1474,9 @@ public class PackageInspectorTests
                 WriteSymbolOnly(package);
             }
         }
+
+        public ZipArchive OpenPackageForUpdate(string id) =>
+            ZipFile.Open(Path.Combine(PackageDirectory, $"{id}.{CandidateVersion}.nupkg"), ZipArchiveMode.Update);
 
         public void WriteSymbolOnly(PackageDefinition package) =>
             WriteArchive(

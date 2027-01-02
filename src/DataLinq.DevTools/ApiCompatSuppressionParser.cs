@@ -245,6 +245,10 @@ public static class ApiCompatSuppressionParser
 
         var diagnosticId = RequiredField(fields, "DiagnosticId", diagnosticIndex);
         var target = RequiredField(fields, "Target", diagnosticIndex);
+        // A removed target (PKV006) identifies a framework, not an assembly pair.
+        if (diagnosticId == "PKV006" && fields.Count == 2)
+            return new ApiCompatSuppressionDiagnostic(diagnosticId, target, "", "", null);
+
         var left = RequiredField(fields, "Left", diagnosticIndex);
         var right = RequiredField(fields, "Right", diagnosticIndex);
         var isBaselineSuppression = OptionalBooleanField(fields, "IsBaselineSuppression", diagnosticIndex);

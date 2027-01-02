@@ -859,7 +859,7 @@ internal static class RunCommand
             "--report-html-filename", artifacts.HtmlReportPath,
             "--report-trx",
             "--report-trx-filename", Path.GetFileName(artifacts.TrxReportPath),
-            "--no-progress"
+            "--progress", "off"
         ]);
 
         if (!string.IsNullOrWhiteSpace(filter))

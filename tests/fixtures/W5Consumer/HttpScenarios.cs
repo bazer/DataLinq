@@ -1,4 +1,3 @@
-#if NET10_0
 using System.Net;
 using System.Net.Sockets;
 using DataLinq.Exceptions;
@@ -79,4 +78,3 @@ internal static class HttpScenarios
         Console.WriteLine("HTTP: real listener withheld until validation settled; drift prevented serving for both concurrency settings.");
     }
 }
-#endif

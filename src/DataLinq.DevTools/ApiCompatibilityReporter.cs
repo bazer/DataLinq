@@ -106,7 +106,8 @@ public sealed class ApiCompatibilityReporter
                         policy.BaselinePackageIds,
                         baselineLock.PackageSha256,
                         baselineLock.RepositoryCommit,
-                        baselineLock.RepositoryUrl);
+                        baselineLock.RepositoryUrl,
+                        UseLegacyFrameworks: true);
                 var sourcePackages = ApiPackageSetInspector.Inspect(inspectionOptions);
                 baselineInput = MaterializePackageInput(
                     sourcePackages,
@@ -126,7 +127,8 @@ public sealed class ApiCompatibilityReporter
                     normalized.CandidatePackageDirectory,
                     normalized.CandidateVersion,
                     policy.CandidatePackageIds,
-                    ExpectedRepositoryUrl: baselineLock?.RepositoryUrl);
+                    ExpectedRepositoryUrl: baselineLock?.RepositoryUrl,
+                    UseLegacyFrameworks: policy.Id == "v0.9");
             var sourcePackages = ApiPackageSetInspector.Inspect(inspectionOptions);
             candidateInput = MaterializePackageInput(
                 sourcePackages,
@@ -463,7 +465,7 @@ public sealed class ApiCompatibilityReporter
             var isBaselineDiagnostic =
                 comparisonKind == ApiCompatibilityComparisonKind.ToolAssemblyBaseline ||
                 comparisonKind == ApiCompatibilityComparisonKind.PackageBaseline &&
-                diagnostic.IsBaselineSuppression == true;
+                (diagnostic.IsBaselineSuppression == true || diagnostic.DiagnosticId == "PKV006");
             if (isBaselineDiagnostic)
             {
                 var sourceSensitive = diagnostic.DiagnosticId.Equals("CP0017", StringComparison.Ordinal);
@@ -496,7 +498,7 @@ public sealed class ApiCompatibilityReporter
             var isBaselineDiagnostic =
                 comparisonKind == ApiCompatibilityComparisonKind.ToolAssemblyBaseline ||
                 comparisonKind == ApiCompatibilityComparisonKind.PackageBaseline &&
-                diagnostic.IsBaselineSuppression == true;
+                (diagnostic.IsBaselineSuppression == true || diagnostic.DiagnosticId == "PKV006");
             if (isBaselineDiagnostic)
             {
                 findings.Add(ToDiagnosticFinding(
@@ -651,16 +653,18 @@ public sealed class ApiCompatibilityReporter
         var result = new List<ApiCompatibilityComparisonReport>();
         var candidateAssemblies = new Dictionary<string, (string Assembly, string ReferenceDirectory)>(StringComparer.Ordinal);
 
-        foreach (var baselineAsset in baselinePackage.PrimaryAssets.OrderBy(static asset => asset.TargetFramework, StringComparer.Ordinal))
+        foreach (var candidateAsset in candidatePackage.PrimaryAssets)
         {
-            var candidateAsset = candidatePackage.PrimaryAssets.Single(asset =>
-                asset.TargetFramework.Equals(baselineAsset.TargetFramework, StringComparison.Ordinal));
-            var framework = baselineAsset.TargetFramework;
+            var framework = candidateAsset.TargetFramework;
+            // The locked tool predates .NET 11. Use the nearest compatible asset
+            // there and the matching asset for every existing framework.
+            var baselineFramework = framework == "net11.0" ? "net10.0" : framework;
+            var baselineAsset = baselinePackage.PrimaryAssets.Single(asset => asset.TargetFramework == baselineFramework);
             var baselineRoot = Path.Combine(extractedDirectory, "baseline", "datalinq-cli", framework);
+            ExtractToolDirectory(baselinePackage.PackagePath, baselineFramework, baselineRoot);
+            var baselineAssembly = ResolveExtractedAsset(baselineRoot, baselineAsset.ArchivePath, baselineFramework);
             var candidateRoot = Path.Combine(extractedDirectory, "candidate", "datalinq-cli", framework);
-            ExtractToolDirectory(baselinePackage.PackagePath, framework, baselineRoot);
             ExtractToolDirectory(candidatePackage.PackagePath, framework, candidateRoot);
-            var baselineAssembly = ResolveExtractedAsset(baselineRoot, baselineAsset.ArchivePath, framework);
             var candidateAssembly = ResolveExtractedAsset(candidateRoot, candidateAsset.ArchivePath, framework);
             candidateAssemblies.Add(framework, (candidateAssembly, candidateRoot));
             var evidenceFramework = framework.Replace('.', '-');
@@ -707,9 +711,9 @@ public sealed class ApiCompatibilityReporter
                 local));
         }
 
-        var canonicalFramework = PackageInspectionPolicy.PublicTargetFrameworks[0];
+        var canonicalFramework = candidatePackage.PrimaryAssets[0].TargetFramework;
         var canonical = candidateAssemblies[canonicalFramework];
-        foreach (var framework in PackageInspectionPolicy.PublicTargetFrameworks.Skip(1))
+        foreach (var framework in candidatePackage.PrimaryAssets.Skip(1).Select(static asset => asset.TargetFramework))
         {
             var other = candidateAssemblies[framework];
             var canonicalName = canonicalFramework.Replace('.', '-');

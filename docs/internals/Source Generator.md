@@ -118,7 +118,7 @@ Converter resolution is deliberately build-time-heavy. The generator validates c
 
 Roslyn and source parsing belong at build time. Runtime packages should not carry compiler assemblies as runtime dependencies. Current public compatibility wording depends on that split.
 
-The 0.9 generator references Roslyn 5.0, which requires Visual Studio 2026 version 18.0 or a command-line SDK/compiler host containing Roslyn 5.0 or newer. That build-host floor is independent of the generated application's .NET 8/9/10 target; see [Platform Compatibility](../Platform%20Compatibility.md#compiler-host-compatibility).
+The generator references Roslyn 5.0, which requires Visual Studio 2026 version 18.0 or a command-line SDK/compiler host containing Roslyn 5.0 or newer. That build-host floor is independent of the generated application's .NET 10 or 11 target; see [Platform Compatibility](../Platform%20Compatibility.md#compiler-host-compatibility).
 
 This does not make every DataLinq query AOT-safe. The production query pipeline now uses DataLinq's expression parser rather than `Remotion.Linq`, but the public AOT/WebAssembly claim remains the narrow generated SQLite smoke boundary described in [Platform Compatibility](../Platform%20Compatibility.md). Broad AOT claims still require toolchain proof, documented-query-subset coverage, and third-party warning cleanup.
 

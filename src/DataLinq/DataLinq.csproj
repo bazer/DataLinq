@@ -9,8 +9,8 @@
 		<EnableTrimAnalyzer>true</EnableTrimAnalyzer>
 		<EnableAotAnalyzer>true</EnableAotAnalyzer>
 
-		<!-- Target for manually including analyzer payload further down -->
-		<TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);IncludeReferenceAssemblies</TargetsForTfmSpecificContentInPackage>
+		<!-- Resolve the generator with the same global properties during build and pack. -->
+		<_GeneratorPropertiesToRemove>PublishAot;PublishTrimmed;RuntimeIdentifier;SelfContained;PublishSingleFile;PublishReadyToRun</_GeneratorPropertiesToRemove>
 	</PropertyGroup>
 
 	<ItemGroup>
@@ -45,7 +45,6 @@
 		<PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
 		<PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" />
 		<PackageReference Include="ThrowAway" />
-		<PackageReference Include="System.Linq.AsyncEnumerable" Condition="'$(TargetFramework)' == 'net8.0' Or '$(TargetFramework)' == 'net9.0'" />
 
 		<!-- Build/Dev time packages -->
 		<PackageReference Include="Microsoft.SourceLink.GitHub">
@@ -58,24 +57,22 @@
 		</PackageReference>
 
 		<!-- Reference Generators as an Analyzer, hide its assets -->
-		<ProjectReference Include="..\DataLinq.Generators\DataLinq.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="All" GlobalPropertiesToRemove="PublishAot;PublishTrimmed;RuntimeIdentifier;SelfContained;PublishSingleFile;PublishReadyToRun" />
+		<ProjectReference Include="..\DataLinq.Generators\DataLinq.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="All" GlobalPropertiesToRemove="$(_GeneratorPropertiesToRemove)" />
 		<Analyzer Include="@(_ThrowAwayPackageVersion->'$(NuGetPackageRoot)\throwaway\%(ResolvedVersion)\lib\netstandard2.0\ThrowAway.dll')" />
 	</ItemGroup>
 
-	<!-- This target manually places the analyzer payload into the package -->
-	<Target Name="IncludeReferenceAssemblies">
+	<!-- Pack the generator once, independently of the runtime target frameworks. -->
+	<Target Name="PackGeneratorFiles" BeforeTargets="_GetPackageFiles">
+		<MSBuild Projects="$(DLGeneratorsProjectDir)DataLinq.Generators.csproj"
+		         Targets="GetTargetPath"
+		         Properties="Configuration=$(Configuration);TargetFramework=netstandard2.0"
+		         RemoveProperties="$(_GeneratorPropertiesToRemove)">
+			<Output TaskParameter="TargetOutputs" ItemName="_GeneratorTargetPath" />
+		</MSBuild>
 		<ItemGroup>
-			<!-- The Generator itself placed in analyzers -->
-			<TfmSpecificPackageFile Include="$(DLGeneratorsProjectDir)\bin\$(Configuration)\netstandard2.0\DataLinq.Generators.dll" Condition="'$(TargetFramework)' == 'net8.0'">
-				<PackagePath>analyzers/dotnet/cs/DataLinq.Generators.dll</PackagePath>
-			</TfmSpecificPackageFile>
-			<TfmSpecificPackageFile Include="$(DLGeneratorsProjectDir)\bin\$(Configuration)\netstandard2.0\DataLinq.Generators.deps.json" Condition="'$(TargetFramework)' == 'net8.0'">
-				<PackagePath>analyzers/dotnet/cs/DataLinq.Generators.deps.json</PackagePath>
-			</TfmSpecificPackageFile>
-			<TfmSpecificPackageFile Include="$(DLGeneratorsProjectDir)\bin\$(Configuration)\netstandard2.0\ThrowAway.dll" Condition="'$(TargetFramework)' == 'net8.0'">
-				<PackagePath>analyzers/dotnet/cs/ThrowAway.dll</PackagePath>
-			</TfmSpecificPackageFile>
+			<None Include="@(_GeneratorTargetPath)" Pack="true" PackagePath="analyzers/dotnet/cs/" />
+			<None Include="@(_GeneratorTargetPath->'%(RootDir)%(Directory)%(Filename).deps.json')" Pack="true" PackagePath="analyzers/dotnet/cs/" />
+			<None Include="@(_GeneratorTargetPath->'%(RootDir)%(Directory)ThrowAway.dll')" Pack="true" PackagePath="analyzers/dotnet/cs/" />
 		</ItemGroup>
 	</Target>
-
 </Project>

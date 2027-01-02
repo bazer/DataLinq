@@ -11,8 +11,9 @@ DataLinq's CI is organized around time to first useful failure and trustworthy p
 | Smoke | Curated generator, unit, Memory, and SQLite representatives | No Podman | Pull requests and master |
 | Local shards | Complete generator, unit, Memory, SQLite-file, and SQLite-memory suites | No Podman | Pull requests and master |
 | Latest server shards | Compliance and provider-specific tests on MySQL 9.7 and MariaDB 12.3 | One Podman target per shard | Pull requests and master |
+| Package consumers | Pack and inspect seven packages, run generated models on .NET 10 and 11, and compile with SDK 10 outside the repository | Both SDKs, no Podman | Pull requests and master |
 | Dependency advisory audit | Full solution restore, direct/transitive advisories at every severity, and feed/coverage checks | Online NuGet audit source; WebAssembly workload for graph evaluation | Pull requests and master |
-| Latest required gate | Requires every smoke/local/server job and the dependency advisory audit to succeed | None | The single branch-protection result |
+| Latest required gate | Requires smoke, local and server shards, package consumers and the dependency advisory audit to succeed | None | The single branch-protection result |
 
 The smoke result is independent and normally appears first; slower server setup cannot hide an immediate compiler, query, mutation, cache, or SQLite regression. Matrix `fail-fast` is disabled, so one broken target does not suppress the evidence from the other required targets.
 

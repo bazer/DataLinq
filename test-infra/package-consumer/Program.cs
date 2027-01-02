@@ -162,15 +162,10 @@ static MutablePackageConsumerRow[] CreateRows() =>
 
 static string GetTargetFramework()
 {
-#if NET8_0
-    return "net8.0";
-#elif NET9_0
-    return "net9.0";
-#elif NET10_0
-    return "net10.0";
-#else
-#error The package-consumer fixture must target a recognized supported framework.
-#endif
+    var major = Environment.Version.Major;
+    if (AppContext.TargetFrameworkName != $".NETCoreApp,Version=v{major}.0")
+        throw new InvalidOperationException("The consumer did not run on its target runtime.");
+    return $"net{major}.0";
 }
 
 internal sealed record PackageConsumerExecutionResult(

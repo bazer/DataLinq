@@ -16,7 +16,7 @@ dotnet restore DataLinq.sln
 dotnet build DataLinq.sln
 ```
 
-The repo also carries a root `global.json` that opts `dotnet test` into the .NET 10 `Microsoft.Testing.Platform` runner.
+The root `global.json` selects stable .NET SDK 11.0.100 or a newer 11.0 feature band and opts `dotnet test` into `Microsoft.Testing.Platform`.
 
 The active solution file is:
 
@@ -26,7 +26,7 @@ src/DataLinq.sln
 
 Unless noted otherwise, the command examples below assume your current directory is the repo's `src` folder.
 
-The repo currently targets .NET 8, .NET 9, and .NET 10. The active TUnit suites target `net10.0`.
+Public packages target .NET 10 and 11. Install both SDKs for the package checks. The TUnit suites and benchmarks run on .NET 10. WebAssembly builds use SDK 11 and its `wasm-tools` workload.
 
 ## 2. Repo Layout
 

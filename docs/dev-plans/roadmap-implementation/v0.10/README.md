@@ -7,7 +7,9 @@
 
 **Target release:** 0.10.
 
-**Last reviewed:** 2026-11-14 (W6 package migration, transactional seeding and DI replacement).
+**Last reviewed:** 2027-01-02 ([#269](https://github.com/bazer/DataLinq/issues/269), runtime and package targets before W8).
+
+**Runtime decision for 0.10.** All seven packages, including the CLI, move to .NET 10 LTS and .NET 11. Applications on .NET 8 or 9 must remain on 0.9.x until retargeted. The [pre-W8 integration step](Implementation%20Order%20and%20Integration%20Plan.md#runtime-and-dependency-upgrade-before-w8) supersedes earlier target lists. Preserve W0–W7 captures and the published 0.9.2 baseline as historical evidence.
 
 **Prerequisite:** DataLinq 0.9.2 is published and its backend-neutral read, scalar/provider-value, UUID, Memory preview, and SQL mutable-lifecycle boundaries remain the baseline.
 
@@ -17,7 +19,7 @@
 
 **Historical checkpoint, 2026-09-29:** [W1 is closed](W1%20Closeout.md), [W2 is closed](W2%20Closeout.md), and [W3 is closed](W3%20Closeout.md). The user confirmed reviewer acceptance and authorized merge-commit integration of [PR #230](https://github.com/bazer/DataLinq/pull/230) into `v0.10`. Review fixes through `2988aeac` pass all 4,971 Release quick-plan tests and twelve required CI checks, with clean .NET 8/9/10 builds. Earlier package/full-matrix evidence retains its original commit identity. Performance investigation, optimization and acceptance remain deferred until after feature implementation; official SQLite package adoption, affected reruns, W0-F1 and release acceptance remain separate obligations.
 
-**Current checkpoint, 2026-11-01:** W4 is integrated through PR #251. [W5](W5%20Startup%20Schema%20Validation.md) is implemented for review in PR #254 against `v0.10`. Candidate `0.10.0-w5.9479fe97` passes 9,532 full-plan and 5,437 quick-plan tests, packed/deployed consumers on actual .NET 8/9/10 and all eight constrained-runtime smoke executions. Raw ApiCompat findings remain the 13 accepted W3 diagnostics. The strict platform report still fails on audited pre-existing friend-metadata token matches; SQLite WASM0001 warnings and native mode-2 platform limits remain explicit. See [exact evidence and dispositions](../../../../test-infra/api-compatibility/w5/README.md). This is implementation handoff, not reviewer acceptance, merge or final release certification.
+**Historical checkpoint, 2026-11-01:** W4 is integrated through PR #251. [W5](W5%20Startup%20Schema%20Validation.md) is implemented for review in PR #254 against `v0.10`. Candidate `0.10.0-w5.9479fe97` passes 9,532 full-plan and 5,437 quick-plan tests, packed/deployed consumers on actual .NET 8/9/10 and all eight constrained-runtime smoke executions. Raw ApiCompat findings remain the 13 accepted W3 diagnostics. The strict platform report still fails on audited pre-existing friend-metadata token matches; SQLite WASM0001 warnings and native mode-2 platform limits remain explicit. See [exact evidence and dispositions](../../../../test-infra/api-compatibility/w5/README.md). This is implementation handoff, not reviewer acceptance, merge or final release certification.
 
 > Make DataLinq a first-class component in modern hosted .NET applications through native asynchronous and cancelable execution, explicit dependency-injection and unit-of-work lifetimes, opt-in startup schema validation, and first-class testing support using isolated SQLite-in-memory fixtures and transactional seeding.
 
@@ -66,7 +68,7 @@ Required contract:
 - no database I/O at sequence/enumerator construction; ordinary parameters captured at enumerator construction, prepared arguments at `ExecuteAsync(...)`, and materializing-terminal parameters before first suspension; sequential repeat enumeration without a permanent result cache
 - async views may buffer; explicit materializers finish and close owned readers before success, and method/enumerator cancellation tokens are both honored, including during buffered iteration
 - deterministic disposal of enumeration-owned resources on all exits without completing a caller-owned transaction; reject another execution while a transaction reader is active and preserve validated later relation source transitions
-- standard async LINQ from a conditional transitive `System.Linq.AsyncEnumerable` dependency for .NET 8/9 and the framework for .NET 10, with packed-consumer verification across all targets
+- verify framework async LINQ on .NET 10 and 11 with packed consumers. The 8/9 fallback in AAPI-13 is obsolete for this release.
 - cancellation distinguished from timeout, provider failure, rollback failure, and uncertain commit outcome
 - ordinary argument/lifecycle validation before pre-cancellation; otherwise-valid execution honors pre-cancellation even on cache hits and unused commit, without changing prior transaction work or poisoning an otherwise usable transaction; completed success is not retroactively canceled
 - failed/interrupted first-use initialization makes the wrapper unusable without automatic reset/replay; canceled reads require successful cleanup and provider trust for reuse, while interrupted writes/post-write hydration poison the transaction and short local consistency finalization completes without cancellation checkpoints
@@ -90,7 +92,7 @@ Acceptance summary:
 - initialization, cancellation, completion, cleanup, and structured failure behavior follow AAPI-21 through AAPI-26; exact signatures, configuration, and provider feasibility still require W1/W2/W3 evidence
 - mutation input/delegate/collection and callback behavior follows AAPI-27 through AAPI-33, including ownership release, overload binding, and preserved entity relation transitions after completion
 - concurrency/cache behavior follows AAPI-34 through AAPI-41, proven with deterministic execution/admission/invalidation/publication races and measured against W0; accepted design does not substitute for provider or runtime evidence
-- query-surface behavior follows AAPI-42 through AAPI-48, with packed .NET 8/9/10 and EF Core/async-LINQ consumer evidence
+- query-surface behavior follows AAPI-42 through AAPI-48, with packed .NET 10 and 11 consumers exercising EF Core and framework async LINQ
 - key/generated/relation behavior follows AAPI-49 through AAPI-55: existing lookup families and typed normalization, one async collection primitive with acyclic defaults, concrete/custom compatibility, invariant async reference capability alongside synchronous covariance, and shared navigation state with explicit failures/diagnostics; consumer/runtime evidence remains required
 - lower-level execution/ownership follows AAPI-56 through AAPI-61: mirrored async families with verified provider capability, explicit reader/current-row and borrowed-resource lifetimes, raw/managed adapter safety without raw mutation tracking, consuming synchronous attachment, and owning-root async disposal
 - failure access/configuration follows AAPI-62/AAPI-63: typed immutable exception/transaction snapshots and positive finite provider-scoped RecoveryRollbackTimeout, with no automatic retry or total-disposal deadline
@@ -103,7 +105,7 @@ Acceptance summary:
 - diagnostic/configuration behavior follows AAPI-91 through AAPI-99: immutable typed failure snapshots and direct access, independent classification/outcome/recovery, ordered secondary exceptions, preserved constructors and provider settings defaults, bounded pre-setup capture, DLG004 and retained synchronous MariaDB constructor probing
 - AAPI-100 through AAPI-102 resolve inventory G01–G03: raw model readers on the existing class hierarchy, public provider-transaction async completion with legacy defaults and managed ownership boundaries, fixed diagnostic enum values with Unknown = 0, and DataLinq execution-options placement
 - AAPI-103 through AAPI-105 settle generic query Min/Max declarations, the direct local relation predicate/numeric overload list, and provider-interface inherited async-disposal defaults with public virtual base/concrete dispatch
-- AAPI-106 through AAPI-111 settle core runtime-validation supporting types, complete results/failure policy, comparison scope/empty schemas, bounded per-command timeout, async LINQ 10.0.12 and locked 0.9.2 compatibility coverage including Memory
+- AAPI-106 through AAPI-111 settle core runtime-validation supporting types, complete results/failure policy, comparison scope/empty schemas, bounded per-command timeout, framework async LINQ and locked 0.9.2 compatibility coverage including Memory
 - OAPI-8/OAPI-9 and the discussed OAPI-7 design policies are resolved through E06. OAPI-7 remains an implementation/manifest/verification gate. The [W0 baseline and evidence plan](W0%20Baseline%20and%20Evidence%20Plan.md) is accepted, including .NET 10 benchmark baselines/candidates; the tooling and baseline capture are complete, but W0-F1 blocks handoff as recorded in the [evidence index](W0%20Baseline%20Evidence.md)
 
 Explicit non-goals:
@@ -225,7 +227,7 @@ Durable design source: [Model Testing and Mocking Support](../../testing/Model%2
 - Provision and dispose an isolated SQLite-in-memory database using the consumer's model metadata.
 - Supply transactional `Seed` and `SeedAsync` callbacks over the production session, including result-returning forms. Seed related rows explicitly using the keys returned by inserts.
 - Run handlers with the real unit-of-work factory. In hosted tests, replace the selected model/key and preserve generated-service routing, borrowed ownership and W5 startup selections.
-- Prove that committed rows are visible, a constraint failure rolls back preceding writes, fixtures are isolated, and external .NET 8/9/10 consumers can use the packed library.
+- Prove that committed rows are visible, a constraint failure rolls back preceding writes, fixtures are isolated, and external .NET 10 and 11 consumers can use the packed library.
 
 W6 adds zero public mock types. The earlier row and graph builders, typed node handles, automatic FK propagation and new Memory integration are deferred. The production relation mutation design owns future graph insert semantics.
 
