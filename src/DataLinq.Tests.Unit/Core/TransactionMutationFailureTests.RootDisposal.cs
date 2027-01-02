@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using DataLinq.Attributes;
 using DataLinq.Cache;
+using DataLinq.Diagnostics;
 using DataLinq.Execution;
 using DataLinq.Logging;
 using DataLinq.Tests.Unit.Fixtures;
@@ -231,7 +232,9 @@ public sealed partial class TransactionMutationFailureTests
         await Assert.That(failures.All(failure => failure is InvalidOperationException)).IsTrue();
         provider.Lifetime.EnsureUsable();
         await Assert.That(calls.Count).IsEqualTo(0);
+        await Assert.That(DataLinqMetrics.RegisteredTableCount(provider)).IsNotNull();
         await database.DisposeAsyncCore();
+        await Assert.That(DataLinqMetrics.RegisteredTableCount(provider)).IsNull();
         await Assert.That(cache.CleanupScheduler!.IsRunning).IsFalse();
     }
 
@@ -319,6 +322,7 @@ public sealed partial class TransactionMutationFailureTests
         var failure = asynchronous ? await AsyncEnumerationFailureOf(() => provider.DisposeAsyncCore().AsTask())
             : Capture<Exception>(provider.Dispose);
         await Assert.That(failure).IsSameReferenceAs(first);
+        await Assert.That(DataLinqMetrics.RegisteredTableCount(provider)).IsNull();
         var context = ExecutionFailureContexts.Get(failure)!;
         await Assert.That(context.SecondaryFailures.Count).IsEqualTo(2);
         await Assert.That(context.SecondaryFailures[0].Exception).IsSameReferenceAs(second);

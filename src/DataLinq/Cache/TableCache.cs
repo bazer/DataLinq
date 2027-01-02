@@ -40,13 +40,12 @@ public partial class TableCache
         this.indices = Table.ColumnIndices;
         this.indexCachePolicy = GetIndexCachePolicy();
         MetricsHandle = DataLinqMetrics.RegisterTable(databaseCache.Database, table.DbName);
+        RefreshOccupancyMetrics();
         DataLinqTelemetry.RegisterTableCache(
             telemetryContext,
             table.DbName,
             GetOccupancySnapshot,
             MetricsHandle.GetCacheNotificationSnapshot);
-
-        RefreshOccupancyMetrics();
     }
 
     public long? OldestTick => rowCache?.OldestTick;

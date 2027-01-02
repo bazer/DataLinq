@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using DataLinq.Cache;
+using DataLinq.Diagnostics;
 using DataLinq.Logging;
 
 namespace DataLinq.Mutation;
@@ -73,10 +74,24 @@ public class State : IDisposable
     /// </summary>
     public void Dispose()
     {
-        Cache.Dispose();
+        var cache = Cache;
+        try { cache.Dispose(); }
+        finally { RetireMetrics(cache); }
     }
 
-    internal ValueTask DisposeAsyncCore() => Cache.DisposeAsyncCore();
+    internal async ValueTask DisposeAsyncCore()
+    {
+        var cache = Cache;
+        try { await cache.DisposeAsyncCore().ConfigureAwait(false); }
+        finally { RetireMetrics(cache); }
+    }
+
+    private void RetireMetrics(DatabaseCache cache)
+    {
+        // A failed cleanup still closes the cache. A rejected disposal leaves it usable.
+        if (cache.IsDisposed && ReferenceEquals(Database.State, this))
+            DataLinqMetrics.Unregister(Database);
+    }
 
     internal void ValidateDisposal() => Cache.ValidateDisposal();
 }

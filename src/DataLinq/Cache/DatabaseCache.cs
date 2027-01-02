@@ -50,14 +50,23 @@ public class DatabaseCache : IDisposable
         this.loggingConfiguration = loggingConfiguration;
         this.Policy = DatabaseCachePolicy.FromMetadata(database.Metadata);
         this.TableCaches = new Dictionary<TableDefinition, TableCache>(this.Database.Metadata.TableModels.Count);
-        for (var i = 0; i < this.Database.Metadata.TableModels.Count; i++)
+        try
         {
-            var table = this.Database.Metadata.TableModels[i].Table;
-            this.TableCaches.Add(table, new TableCache(table, this, loggingConfiguration));
-        }
+            for (var i = 0; i < this.Database.Metadata.TableModels.Count; i++)
+            {
+                var table = this.Database.Metadata.TableModels[i].Table;
+                this.TableCaches.Add(table, new TableCache(table, this, loggingConfiguration));
+            }
 
-        CleanupScheduler = createScheduler(this);
-        CleanupScheduler?.Start();
+            CleanupScheduler = createScheduler(this);
+            CleanupScheduler?.Start();
+        }
+        catch
+        {
+            foreach (var table in TableCaches.Values)
+                table.UnregisterTelemetry();
+            throw;
+        }
     }
 
     //public TableCache GetTableCache(string tableName)
@@ -436,6 +445,8 @@ public class DatabaseCache : IDisposable
     }
 
     internal ValueTask DisposeAsyncCore() => GetDisposal().DisposeAsync();
+
+    internal bool IsDisposed => disposal?.IsDisposed == true;
 
     internal void ValidateDisposal() => CleanupScheduler?.ValidateStop();
 

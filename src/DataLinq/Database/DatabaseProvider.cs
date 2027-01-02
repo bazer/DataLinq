@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data;
 using DataLinq.Cache;
+using DataLinq.Diagnostics;
 using DataLinq.ErrorHandling;
 using DataLinq.Interfaces;
 using DataLinq.Logging;
@@ -76,6 +77,7 @@ public abstract partial class DatabaseProvider : IDatabaseProvider, IDisposable
     public virtual ReadOnlyAccess ReadOnlyAccess { get; protected set; } = null!;
     public DatabaseDefinition Metadata { get; }
     public State State { get; }
+    internal DataLinqProviderMetricsState Metrics { get; }
 
     /// <summary>
     /// Retrieves the table cache for a given table metadata.
@@ -155,7 +157,9 @@ public abstract partial class DatabaseProvider : IDatabaseProvider, IDisposable
         LoggingConfiguration = loggingConfiguration;
         DatabaseName = databaseName ?? Metadata.DbName;
         ConnectionString = connectionString;
+        Metrics = new(this);
         State = new State(this, loggingConfiguration);
+        DataLinqMetrics.Register(this);
 
         if (createReadOnlyAccess)
             this.ReadOnlyAccess ??= new ReadOnlyAccess(this);

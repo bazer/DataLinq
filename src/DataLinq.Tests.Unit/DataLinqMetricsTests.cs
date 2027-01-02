@@ -8,11 +8,105 @@ using DataLinq.Interfaces;
 using DataLinq.Metadata;
 using DataLinq.Mutation;
 using DataLinq.Query;
+using DataLinq.SQLite;
+using DataLinq.Testing;
+using DataLinq.Tests.Models.Employees;
 
 namespace DataLinq.Tests.Unit;
 
 public class DataLinqMetricsTests
 {
+    [Test, NotInParallel]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Disposal_RemovesIdleDatabaseAndFixtureRegistrations(bool asynchronous)
+    {
+        for (var i = 0; i < 32; i++)
+        {
+            var database = new SQLiteDatabase<EmployeesDb>("Data Source=:memory:");
+            var provider = database.Provider;
+            await Assert.That(DataLinqMetrics.RegisteredTableCount(provider)).IsEqualTo(provider.Metadata.TableModels.Count);
+            if (asynchronous) await database.DisposeAsync();
+            else database.Dispose();
+            await Assert.That(DataLinqMetrics.RegisteredTableCount(provider)).IsNull();
+
+            var fixture = asynchronous
+                ? await SqliteTestDatabase<EmployeesDb>.CreateAsync()
+                : SqliteTestDatabase<EmployeesDb>.Create();
+            provider = fixture.Database.Provider;
+            await Assert.That(DataLinqMetrics.RegisteredTableCount(provider)).IsEqualTo(provider.Metadata.TableModels.Count);
+            if (asynchronous) await fixture.DisposeAsync();
+            else fixture.Dispose();
+            await Assert.That(DataLinqMetrics.RegisteredTableCount(provider)).IsNull();
+        }
+    }
+
+    [Test, NotInParallel]
+    public async Task Disposal_ExcludesRetiredTotalsAndLateCallbacksWhileLiveHandlesSurviveReset()
+    {
+        using var live = new SQLiteDatabase<EmployeesDb>("Data Source=:memory:", "shared");
+        using var retired = new SQLiteDatabase<EmployeesDb>("Data Source=:memory:", "shared");
+        var context = DataLinqTelemetryContext.FromProvider(retired.Provider);
+        var handle = DataLinqMetrics.RegisterTable(live.Provider, "employees");
+        var stale = DataLinqMetrics.RegisterTable(retired.Provider, "employees");
+        DataLinqMetrics.Reset();
+        DataLinqMetrics.RecordEntityQueryExecution(live.Provider);
+        DataLinqMetrics.RecordQueryExecution(context, scalar: true);
+        handle.RecordRowCacheHits(2);
+        stale.RecordRowCacheHits(3);
+        var before = DataLinqMetrics.Snapshot();
+
+        await retired.DisposeAsync();
+        retired.Dispose();
+        stale.RecordRowCacheHits(9);
+        DataLinqMetrics.RecordEntityQueryExecution(retired.Provider);
+        DataLinqMetrics.RecordQueryExecution(context, scalar: true);
+        DataLinqMetrics.RecordCommandExecution(context, "reader", true, TimeSpan.Zero);
+        DataLinqMetrics.RecordTransactionStarted(context);
+        DataLinqMetrics.RecordMutationExecution(context, "employees", TransactionChangeType.Update, true, 1, TimeSpan.Zero);
+        await Assert.That(DataLinqMetrics.RegisteredTableCount(retired.Provider)).IsNull();
+        var after = DataLinqMetrics.Snapshot();
+        await Assert.That(before.Providers.Length).IsEqualTo(2);
+        await Assert.That(before.RowCache.Hits).IsEqualTo(5);
+        await Assert.That(before.Queries.ScalarExecutions).IsEqualTo(1);
+        await Assert.That(after.Providers.Single().ProviderInstanceId).IsEqualTo(live.Provider.TelemetryInstanceId);
+        await Assert.That(after.RowCache.Hits).IsEqualTo(2);
+        await Assert.That(after.Queries.EntityExecutions).IsEqualTo(1);
+        await Assert.That(after.Queries.ScalarExecutions).IsEqualTo(0);
+
+        DataLinqMetrics.Reset();
+        await Assert.That(DataLinqMetrics.Snapshot().Providers).IsEmpty();
+        handle.RecordRowCacheHits(7);
+        await Assert.That(DataLinqMetrics.Snapshot().RowCache.Hits).IsEqualTo(7);
+    }
+
+    [Test, NotInParallel]
+    public async Task ConcurrentRecordingAndSnapshots_DoNotRestoreRetiredProviders()
+    {
+        using var live = new SQLiteDatabase<EmployeesDb>("Data Source=:memory:");
+        DataLinqMetrics.Reset();
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(async _ =>
+        {
+            using var db = new SQLiteDatabase<EmployeesDb>("Data Source=:memory:");
+            var context = DataLinqTelemetryContext.FromProvider(db.Provider);
+            var writer = Task.Run(() =>
+            {
+                for (var i = 0; i < 100; i++)
+                {
+                    DataLinqMetrics.RecordQueryExecution(context, scalar: true);
+                    DataLinqMetrics.RecordEntityQueryExecution(live.Provider);
+                    if (i % 10 == 0) DataLinqMetrics.Snapshot();
+                }
+            });
+            await db.DisposeAsync();
+            await writer;
+            await Assert.That(DataLinqMetrics.RegisteredTableCount(db.Provider)).IsNull();
+        }));
+        var snapshot = DataLinqMetrics.Snapshot();
+        await Assert.That(snapshot.Providers.Single().ProviderInstanceId).IsEqualTo(live.Provider.TelemetryInstanceId);
+        await Assert.That(snapshot.Queries.EntityExecutions).IsEqualTo(800);
+    }
+
     [Test]
     [NotInParallel]
     public async Task Reset_ClearsCurrentOccupancyActivity()

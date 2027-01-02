@@ -45,32 +45,34 @@ public abstract partial class SqlProvider<T> : DatabaseProvider<T>, IDisposable
         string? databaseName, DataLinqExecutionOptions executionOptions)
         : base(connectionString, databaseType, loggingConfiguration, databaseName, executionOptions)
     {
-        var builder = new MySqlConnectionStringBuilder(connectionString);
+        try
+        {
+            var builder = new MySqlConnectionStringBuilder(connectionString);
+            if (string.IsNullOrWhiteSpace(databaseName) && !string.IsNullOrWhiteSpace(builder.Database))
+                DatabaseName = builder.Database;
 
-        if (string.IsNullOrWhiteSpace(databaseName) && !string.IsNullOrWhiteSpace(builder.Database))
-            DatabaseName = builder.Database;
+            dataSource = new MySqlDataSourceBuilder(builder.ConnectionString)
+                .UseLoggerFactory(LoggingConfiguration.LoggerFactory)
+                .Build();
 
-        //// If the user has not specified a GuidFormat, default to the one that works best with .NET Guids.
-        //if (!builder.ContainsKey("GuidFormat"))
-        //{
-        //    builder.GuidFormat = MySqlGuidFormat.LittleEndianBinary16;
-        //}
-
-        //if (string.IsNullOrWhiteSpace(databaseName))
-        //{
-        //    var connectionStringBuilder = new MySqlConnectionStringBuilder(connectionString);
-
-        //    if (!string.IsNullOrWhiteSpace(connectionStringBuilder.Database))
-        //        DatabaseName = connectionStringBuilder.Database;
-        //}
-
-        dataSource = new MySqlDataSourceBuilder(builder.ConnectionString)
-            .UseLoggerFactory(LoggingConfiguration.LoggerFactory)
-            .Build();
-
-        dbAccess = new SqlDbAccess(this, dataSource, LoggingConfiguration, () => RootDisposal.EnsureUsable());
-        sqlFromMetadataFactory = SqlFromMetadataFactory.GetFactoryFromDatabaseType(DatabaseType);
-        dataWriter = new SqlDataLinqDataWriter(sqlFromMetadataFactory);
+            dbAccess = new SqlDbAccess(this, dataSource, LoggingConfiguration, () => RootDisposal.EnsureUsable());
+            sqlFromMetadataFactory = SqlFromMetadataFactory.GetFactoryFromDatabaseType(DatabaseType);
+            dataWriter = new SqlDataLinqDataWriter(sqlFromMetadataFactory);
+        }
+        catch (Exception initializationFailure)
+        {
+            // The base constructor has already registered cache gauges and provider metrics.
+            try
+            {
+                if (dataSource is null) State.Dispose();
+                else RootDisposal.Dispose();
+            }
+            catch (Exception cleanupFailure)
+            {
+                throw new AggregateException("SQL provider initialization and cleanup both failed.", initializationFailure, cleanupFailure);
+            }
+            throw;
+        }
     }
 
     public override DatabaseTransaction GetNewDatabaseTransaction(TransactionType type)

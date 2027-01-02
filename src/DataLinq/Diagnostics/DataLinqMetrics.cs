@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using DataLinq.Cache;
 using DataLinq.Interfaces;
@@ -121,22 +123,19 @@ internal sealed class DataLinqProviderMetricsState
     internal string DatabaseName { get; }
     internal DatabaseType DatabaseType { get; }
 
-    internal DataLinqProviderMetricsState(IDatabaseProvider databaseProvider)
-        : this(DataLinqTelemetryContext.FromProvider(databaseProvider))
-    {
-    }
+    internal int TableCount => tableStates.Count;
 
-    internal DataLinqProviderMetricsState(DataLinqTelemetryContext telemetryContext)
+    internal DataLinqProviderMetricsState(IDatabaseProvider? databaseProvider)
     {
-        ProviderInstanceId = telemetryContext.ProviderInstanceId;
-        ProviderTypeName = telemetryContext.ProviderTypeName;
-        DatabaseName = telemetryContext.DatabaseName;
-        DatabaseType = telemetryContext.DatabaseType;
+        ProviderInstanceId = databaseProvider?.TelemetryInstanceId ?? string.Empty;
+        ProviderTypeName = databaseProvider?.GetType().Name ?? "Unknown";
+        DatabaseName = databaseProvider?.DatabaseName ?? string.Empty;
+        DatabaseType = databaseProvider?.DatabaseType ?? DatabaseType.Unknown;
     }
 
     internal DataLinqTableMetricsHandle GetOrCreateTable(string tableName)
         => new(
-            new DataLinqTelemetryContext(ProviderInstanceId, ProviderTypeName, DatabaseName, DatabaseType),
+            new DataLinqTelemetryContext(ProviderInstanceId, ProviderTypeName, DatabaseName, DatabaseType, this),
             tableStates.GetOrAdd(tableName, name => new DataLinqTableMetricsState(name)));
 
     internal void RecordEntityQueryExecution() => Interlocked.Increment(ref entityExecutions);
@@ -723,14 +722,36 @@ internal sealed class DataLinqTableMetricsState
 
 public static class DataLinqMetrics
 {
-    private static readonly ConcurrentDictionary<string, DataLinqProviderMetricsState> providers = new(StringComparer.Ordinal);
+    // Provider identity owns membership. A callback can update its captured state but cannot
+    // publish it again after disposal. Interface-only providers have no common disposal hook.
+    private static readonly ConditionalWeakTable<IDatabaseProvider, DataLinqProviderMetricsState> providers = new();
+    private static readonly Lazy<DataLinqProviderMetricsState> unknown = new(static () => new(null));
+    internal static DataLinqProviderMetricsState Unknown => unknown.Value;
+
+    internal static void Register(DatabaseProvider provider) => providers.Add(provider, provider.Metrics);
+    internal static void Unregister(DatabaseProvider provider) => providers.Remove(provider);
+
+    internal static DataLinqProviderMetricsState ForProvider(IDatabaseProvider provider) =>
+        provider is DatabaseProvider root ? root.Metrics : providers.GetValue(provider, static p => new(p));
+
+    private static IEnumerable<DataLinqProviderMetricsState> CurrentProviders()
+    {
+        foreach (var registration in providers)
+            yield return registration.Value;
+        if (unknown.IsValueCreated)
+            yield return unknown.Value;
+    }
+
+    // Include idle registrations that the public snapshot deliberately omits.
+    internal static int? RegisteredTableCount(IDatabaseProvider provider) =>
+        providers.TryGetValue(provider, out var state) ? state.TableCount : null;
 
     /// <summary>
-    /// Creates a process-wide snapshot of the current DataLinq metrics.
+    /// Sums the active providers in this snapshot. Disposed providers no longer contribute to totals.
     /// </summary>
     public static DataLinqMetricsSnapshot Snapshot()
     {
-        var providerSnapshots = providers.Values
+        var providerSnapshots = CurrentProviders()
             .Where(x => x.HasActivity())
             .Select(x => x.Snapshot())
             .OrderBy(x => x.DatabaseName, StringComparer.Ordinal)
@@ -757,38 +778,38 @@ public static class DataLinqMetrics
     /// </summary>
     public static void Reset()
     {
-        foreach (var providerState in providers.Values)
+        foreach (var providerState in CurrentProviders())
             providerState.Reset();
     }
 
     internal static DataLinqTableMetricsHandle RegisterTable(IDatabaseProvider databaseProvider, string tableName)
-        => GetOrCreateProvider(databaseProvider).GetOrCreateTable(tableName);
+        => ForProvider(databaseProvider).GetOrCreateTable(tableName);
 
     internal static void RecordEntityQueryExecution(IDatabaseProvider databaseProvider)
-        => GetOrCreateProvider(databaseProvider).RecordEntityQueryExecution();
+        => ForProvider(databaseProvider).RecordEntityQueryExecution();
 
     internal static void RecordScalarQueryExecution(IDatabaseProvider databaseProvider)
-        => GetOrCreateProvider(databaseProvider).RecordScalarQueryExecution();
+        => ForProvider(databaseProvider).RecordScalarQueryExecution();
 
     internal static void RecordQueryExecution(DataLinqTelemetryContext context, bool scalar)
     {
-        var provider = GetOrCreateProvider(context);
+        var provider = context.Metrics;
         if (scalar) provider.RecordScalarQueryExecution();
         else provider.RecordEntityQueryExecution();
     }
 
     internal static void RecordCommandExecution(DataLinqTelemetryContext telemetryContext, string commandKind, bool succeeded, TimeSpan duration)
-        => GetOrCreateProvider(telemetryContext).RecordCommandExecution(commandKind, succeeded, duration);
+        => telemetryContext.Metrics.RecordCommandExecution(commandKind, succeeded, duration);
 
     internal static void RecordTransactionStarted(DataLinqTelemetryContext telemetryContext)
-        => GetOrCreateProvider(telemetryContext).RecordTransactionStarted();
+        => telemetryContext.Metrics.RecordTransactionStarted();
 
     internal static void RecordTransactionCompleted(DataLinqTelemetryContext telemetryContext, DatabaseTransactionStatus outcome, bool succeeded, TimeSpan duration)
-        => GetOrCreateProvider(telemetryContext).RecordTransactionCompleted(outcome, succeeded, duration);
+        => telemetryContext.Metrics.RecordTransactionCompleted(outcome, succeeded, duration);
 
     internal static void RecordMutationExecution(DataLinqTelemetryContext telemetryContext, string tableName, TransactionChangeType mutationType, bool succeeded, int affectedRows, TimeSpan duration)
     {
-        var provider = GetOrCreateProvider(telemetryContext);
+        var provider = telemetryContext.Metrics;
         provider.RecordMutationExecution(mutationType, succeeded, affectedRows, duration);
         provider.GetOrCreateTable(tableName).RecordMutationExecution(mutationType, succeeded, affectedRows, duration);
     }
@@ -804,7 +825,7 @@ public static class DataLinqMetrics
         int changedIndexValueCount,
         bool usedConservativeFallback,
         TimeSpan duration) =>
-        GetOrCreateProvider(telemetryContext)
+        telemetryContext.Metrics
             .GetOrCreateTable(tableName)
             .RecordCacheInvalidation(
                 scope,
@@ -815,12 +836,4 @@ public static class DataLinqMetrics
                 changedIndexValueCount,
                 usedConservativeFallback,
                 duration);
-
-    private static DataLinqProviderMetricsState GetOrCreateProvider(IDatabaseProvider databaseProvider)
-        => providers.GetOrAdd(databaseProvider.TelemetryInstanceId,
-            static (_, provider) => new DataLinqProviderMetricsState(provider), databaseProvider);
-
-    private static DataLinqProviderMetricsState GetOrCreateProvider(DataLinqTelemetryContext telemetryContext)
-        => providers.GetOrAdd(telemetryContext.ProviderInstanceId,
-            static (_, context) => new DataLinqProviderMetricsState(context), telemetryContext);
 }
