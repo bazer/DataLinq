@@ -489,16 +489,108 @@ public class PackageInspectorTests
     }
 
     [Test]
+    [Arguments("DataLinq", "lib/net10.0/DataLinq.dll")]
+    [Arguments("DataLinq.SQLite", "lib/net11.0/DataLinq.SQLite.dll")]
+    [Arguments("DataLinq.MySql", "lib/net11.0/DataLinq.MySql.dll")]
+    [Arguments("DataLinq.Memory", "lib/net10.0/DataLinq.Memory.dll")]
+    [Arguments("DataLinq.Testing", "lib/net11.0/DataLinq.Testing.dll")]
+    [Arguments("DataLinq.Tools", "lib/net10.0/DataLinq.Tools.dll")]
+    [Arguments("DataLinq.CLI", "tools/net11.0/any/DataLinq.CLI.dll")]
+    public async Task Inspector_RejectsMissingPrimaryAssemblyDespiteOtherFramework(string id, string path)
+    {
+        using var fixture = new PackageFixture(packageSourceUnderArtifacts: true);
+        fixture.Write(CreateCanonicalPackages());
+        using (var archive = fixture.OpenPackageForUpdate(id))
+            archive.Entries.Single(entry => entry.FullName == path).Delete();
+
+        var report = InspectCandidate(fixture);
+
+        await Assert.That(report.Outcome).IsEqualTo(PackageInspectionOutcome.Failed);
+        await Assert.That(report.ValidForEvidence).IsFalse();
+        var finding = Findings(report, PackageInspectionFindingKind.MissingRequiredPackageAsset).Single();
+        await Assert.That(finding.PackageId).IsEqualTo(id);
+        await Assert.That(finding.Message).Contains(path);
+        await Assert.That(finding.IsHardFailure).IsTrue();
+    }
+
+    [Test]
+    [Arguments("DataLinq.Tools", "lib/net9.0/DataLinq.Tools.dll")]
+    [Arguments("DataLinq.CLI", "tools/net12.0/any/DataLinq.CLI.dll")]
+    public async Task Inspector_RejectsUnexpectedPrimaryTarget(string id, string path)
+    {
+        using var fixture = new PackageFixture(packageSourceUnderArtifacts: true);
+        fixture.Write(CreateCanonicalPackages());
+        using (var archive = fixture.OpenPackageForUpdate(id))
+        using (var stream = archive.CreateEntry(path).Open())
+            stream.Write(PublicAssemblies.Value[(id, "net10.0")]);
+
+        var report = InspectCandidate(fixture);
+
+        await Assert.That(report.ValidForEvidence).IsFalse();
+        var finding = Findings(report, PackageInspectionFindingKind.UnexpectedPackageAsset).Single();
+        await Assert.That(finding.Message).Contains(path);
+        await Assert.That(finding.IsHardFailure).IsTrue();
+    }
+
+    [Test]
+    [Arguments("DataLinq.MySql", "lib/net11.0/DataLinq.MySql.dll")]
+    [Arguments("DataLinq.Memory", "lib/net11.0/DataLinq.Memory.dll")]
+    [Arguments("DataLinq.CLI", "tools/net11.0/any/DataLinq.CLI.dll")]
+    public async Task Inspector_RejectsNet10AssemblyInNet11Folder(string id, string path)
+    {
+        using var fixture = new PackageFixture(packageSourceUnderArtifacts: true);
+        fixture.Write(CreateCanonicalPackages());
+        using (var archive = fixture.OpenPackageForUpdate(id))
+        {
+            archive.GetEntry(path)!.Delete();
+            using var stream = archive.CreateEntry(path).Open();
+            stream.Write(PublicAssemblies.Value[(id, "net10.0")]);
+        }
+
+        var report = InspectCandidate(fixture);
+
+        await Assert.That(report.ValidForEvidence).IsFalse();
+        var finding = Findings(report, PackageInspectionFindingKind.InvalidManagedAssembly).Single();
+        await Assert.That(finding.Message).Contains(path);
+        await Assert.That(finding.Message).Contains(".NETCoreApp,Version=v10.0");
+        await Assert.That(finding.IsHardFailure).IsTrue();
+    }
+
+    [Test]
+    public async Task Inspector_RejectsDependencyRenamedToPrimaryAssembly()
+    {
+        using var fixture = new PackageFixture(packageSourceUnderArtifacts: true);
+        fixture.Write(CreateCanonicalPackages());
+        const string path = "tools/net11.0/any/DataLinq.CLI.dll";
+        using (var archive = fixture.OpenPackageForUpdate("DataLinq.CLI"))
+        {
+            archive.GetEntry(path)!.Delete();
+            using var stream = archive.CreateEntry(path).Open();
+            stream.Write(PublicAssemblies.Value[("DataLinq", "net11.0")]);
+        }
+
+        var report = InspectCandidate(fixture);
+
+        await Assert.That(report.ValidForEvidence).IsFalse();
+        var finding = Findings(report, PackageInspectionFindingKind.InvalidManagedAssembly).Single();
+        await Assert.That(finding.Message).Contains(path);
+        await Assert.That(finding.IsHardFailure).IsTrue();
+    }
+
+    private static PackageInspectionReport InspectCandidate(PackageFixture fixture) =>
+        fixture.Inspect(
+            expectedVersion: CandidateVersion,
+            expectedPackageIds: PackageInspectionPolicy.PublicPackageIds.ToHashSet(StringComparer.OrdinalIgnoreCase),
+            runtimePackageIds: PackageInspectionPolicy.RuntimePackageIds.ToHashSet(StringComparer.OrdinalIgnoreCase),
+            cleanRunner: true);
+
+    [Test]
     public async Task Inspector_CanonicalStrictCandidateProducesManifestReadyEvidence()
     {
         using var fixture = new PackageFixture(packageSourceUnderArtifacts: true);
         fixture.Write(CreateCanonicalPackages());
 
-        var report = fixture.Inspect(
-            expectedVersion: CandidateVersion,
-            expectedPackageIds: PackageInspectionPolicy.PublicPackageIds.ToHashSet(StringComparer.OrdinalIgnoreCase),
-            runtimePackageIds: PackageInspectionPolicy.RuntimePackageIds.ToHashSet(StringComparer.OrdinalIgnoreCase),
-            cleanRunner: true);
+        var report = InspectCandidate(fixture);
 
         await Assert.That(report.Outcome).IsEqualTo(PackageInspectionOutcome.Passed);
         await Assert.That(report.Findings).IsEmpty();
@@ -1230,16 +1322,34 @@ public class PackageInspectorTests
             version,
             [$"lib/net10.0/{packageId}.pdb"]);
 
+    private static readonly Lazy<Dictionary<(string Id, string Framework), byte[]>> PublicAssemblies = new(() =>
+        (from id in PackageInspectionPolicy.PublicPackageIds
+         from framework in PackageInspectionPolicy.PublicTargetFrameworks
+         select (id, framework)).ToDictionary(key => key, key => EmitManagedAssembly(key.id,
+             $"[assembly: System.Runtime.Versioning.TargetFramework(\".NETCoreApp,Version=v{key.framework[3..]}\", FrameworkDisplayName = \".NET\")]")));
+
     private static PackageDefinition[] CreateCanonicalPackages() =>
-    [
-        CreateCorePackage(),
-        CreateStandardPackage(PackageInspectionPolicy.SQLitePackageId),
-        CreateStandardPackage(PackageInspectionPolicy.MySqlPackageId),
-        CreateMemoryPackage(),
-        CreateStandardPackage(PackageInspectionPolicy.CliPackageId),
-        CreateStandardPackage(PackageInspectionPolicy.ToolsPackageId),
-        CreateStandardPackage(PackageInspectionPolicy.TestingPackageId)
-    ];
+        PackageInspectionPolicy.PublicPackageIds.Select(id =>
+        {
+            var package = id switch
+            {
+                PackageInspectionPolicy.MemoryPackageId => CreateMemoryPackage(),
+                PackageInspectionPolicy.CorePackageId => CreateCorePackage(),
+                _ => CreateStandardPackage(id)
+            };
+            var files = new Dictionary<string, byte[]>(package.PackageFiles);
+            files.Remove($"lib/net10.0/{id}.dll");
+            var symbols = new List<string>();
+            foreach (var framework in new[] { "net10.0", "net11.0" })
+            {
+                var folder = id == PackageInspectionPolicy.CliPackageId ? $"tools/{framework}/any" : $"lib/{framework}";
+                files[$"{folder}/{id}.dll"] = PublicAssemblies.Value[(id, framework)];
+                symbols.Add($"{folder}/{id}.pdb");
+                if (id == PackageInspectionPolicy.CliPackageId)
+                    files[$"{folder}/DataLinq.dll"] = PublicAssemblies.Value[("DataLinq", framework)];
+            }
+            return package with { PackageFiles = files, SymbolFiles = symbols };
+        }).ToArray();
 
     private static PackageDefinition CreateIncompleteUnexpectedPackage(string packageId) =>
         new(
@@ -1364,6 +1474,9 @@ public class PackageInspectorTests
                 WriteSymbolOnly(package);
             }
         }
+
+        public ZipArchive OpenPackageForUpdate(string id) =>
+            ZipFile.Open(Path.Combine(PackageDirectory, $"{id}.{CandidateVersion}.nupkg"), ZipArchiveMode.Update);
 
         public void WriteSymbolOnly(PackageDefinition package) =>
             WriteArchive(

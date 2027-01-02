@@ -534,6 +534,9 @@ public sealed class PackageInspector
             if (package.Id.Equals(PackageInspectionPolicy.MemoryPackageId, StringComparison.OrdinalIgnoreCase))
                 AddMemoryPackageFindings(package, findings);
 
+            if (PrimaryAssemblyName(package.Id) is { } expectedName)
+                AddPrimaryAssemblyFindings(package, findings, expectedName);
+
             if (!package.IsRuntimePackage)
                 continue;
 
@@ -959,6 +962,42 @@ public sealed class PackageInspector
             $"Package nuspec {field} is '{actual}'; expected '{expected}'."));
     }
 
+    private static void AddPrimaryAssemblyFindings(
+        PackageInspectionPackageReport package,
+        ICollection<PackageInspectionFinding> findings,
+        string expectedName)
+    {
+        if (expectedName != PackageInspectionPolicy.MemoryPackageId)
+        {
+            // Memory already compares its entire lib directory against its strict allowlist.
+            var primaryFiles = package.Assets.AllFiles.Where(path =>
+                (path.StartsWith("lib/", StringComparison.OrdinalIgnoreCase) ||
+                 path.StartsWith("tools/", StringComparison.OrdinalIgnoreCase)) &&
+                path.EndsWith($"/{expectedName}.dll", StringComparison.OrdinalIgnoreCase));
+            AddExactAssetSetFindings(package, findings, "runtime assembly", PrimaryAssemblyPaths(expectedName), primaryFiles.ToArray());
+        }
+
+        foreach (var assembly in package.ManagedAssemblies)
+        {
+            if (assembly.Error is not null)
+            {
+                findings.Add(new PackageInspectionFinding(
+                    PackageInspectionFindingKind.InvalidManagedAssembly,
+                    package.Id,
+                    null,
+                    $"{package.Id} runtime asset '{assembly.Asset}' is not a valid managed assembly: {assembly.Error}"));
+            }
+            else if (!string.Equals(assembly.AssemblyName, expectedName, StringComparison.Ordinal))
+            {
+                findings.Add(new PackageInspectionFinding(
+                    PackageInspectionFindingKind.InvalidManagedAssembly,
+                    package.Id,
+                    null,
+                    $"{package.Id} runtime asset '{assembly.Asset}' has assembly definition name '{assembly.AssemblyName ?? "<missing>"}'; expected exactly '{expectedName}'."));
+            }
+        }
+    }
+
     private static void AddMemoryPackageFindings(
         PackageInspectionPackageReport package,
         ICollection<PackageInspectionFinding> findings)
@@ -979,35 +1018,13 @@ public sealed class PackageInspector
                 "DataLinq.Memory requires a matching symbol package."));
         }
 
-        var expectedLibFiles = PackageInspectionPolicy.MemoryTargetFrameworks
-            .Select(static framework => $"lib/{framework}/DataLinq.Memory.dll")
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var expectedLibFiles = PrimaryAssemblyPaths(PackageInspectionPolicy.MemoryPackageId);
         var expectedSymbolFiles = PackageInspectionPolicy.MemoryTargetFrameworks
             .Select(static framework => $"lib/{framework}/DataLinq.Memory.pdb")
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         AddExactAssetSetFindings(package, findings, "runtime assembly", expectedLibFiles, package.Assets.LibFiles);
         AddExactAssetSetFindings(package, findings, "symbol", expectedSymbolFiles, package.Assets.SymbolFiles);
-
-        foreach (var assembly in package.ManagedAssemblies)
-        {
-            if (assembly.Error is not null)
-            {
-                findings.Add(new PackageInspectionFinding(
-                    PackageInspectionFindingKind.InvalidManagedAssembly,
-                    package.Id,
-                    null,
-                    $"DataLinq.Memory runtime asset '{assembly.Asset}' is not a valid managed assembly: {assembly.Error}"));
-            }
-            else if (!string.Equals(assembly.AssemblyName, PackageInspectionPolicy.MemoryPackageId, StringComparison.Ordinal))
-            {
-                findings.Add(new PackageInspectionFinding(
-                    PackageInspectionFindingKind.InvalidManagedAssembly,
-                    package.Id,
-                    null,
-                    $"DataLinq.Memory runtime asset '{assembly.Asset}' has assembly definition name '{assembly.AssemblyName ?? "<missing>"}'; expected exactly '{PackageInspectionPolicy.MemoryPackageId}'."));
-            }
-        }
 
         foreach (var duplicate in package.Assets.AllFiles
                      .GroupBy(static file => file, StringComparer.OrdinalIgnoreCase)
@@ -1078,7 +1095,7 @@ public sealed class PackageInspector
                 PackageInspectionFindingKind.MissingRequiredPackageAsset,
                 package.Id,
                 null,
-                $"DataLinq.Memory is missing required {assetKind} asset '{missing}'."));
+                $"{package.Id} is missing required {assetKind} asset '{missing}'."));
         }
 
         foreach (var unexpected in actualSet.Where(asset => !expected.Contains(asset)).OrderBy(static asset => asset, StringComparer.OrdinalIgnoreCase))
@@ -1087,7 +1104,7 @@ public sealed class PackageInspector
                 PackageInspectionFindingKind.UnexpectedPackageAsset,
                 package.Id,
                 null,
-                $"DataLinq.Memory contains unexpected {assetKind} asset '{unexpected}'."));
+                $"{package.Id} contains unexpected {assetKind} asset '{unexpected}'."));
         }
     }
 
@@ -1569,23 +1586,41 @@ public sealed class PackageInspector
         return matches;
     }
 
-    private static IReadOnlyList<PackageManagedAssemblyInspection> ReadManagedAssemblyInspections(
+    private bool InspectFullPublicSet => options.ExpectedPackageIds.IsSupersetOf(PackageInspectionPolicy.PublicPackageIds);
+
+    private string? PrimaryAssemblyName(string packageId)
+    {
+        if (packageId.Equals(PackageInspectionPolicy.MemoryPackageId, StringComparison.OrdinalIgnoreCase))
+            return PackageInspectionPolicy.MemoryPackageId;
+
+        // Partial diagnostic inspections can target older, single-framework packages.
+        return InspectFullPublicSet
+            ? PackageInspectionPolicy.PublicPackageIds.FirstOrDefault(id => id.Equals(packageId, StringComparison.OrdinalIgnoreCase))
+            : null;
+    }
+
+    private static HashSet<string> PrimaryAssemblyPaths(string name) =>
+        PackageInspectionPolicy.PublicTargetFrameworks
+            .Select(framework => name == PackageInspectionPolicy.CliPackageId
+                ? $"tools/{framework}/any/{name}.dll"
+                : $"lib/{framework}/{name}.dll")
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private IReadOnlyList<PackageManagedAssemblyInspection> ReadManagedAssemblyInspections(
         ZipArchive archive,
         string packageId)
     {
-        if (!packageId.Equals(PackageInspectionPolicy.MemoryPackageId, StringComparison.OrdinalIgnoreCase))
+        if (PrimaryAssemblyName(packageId) is not { } name)
             return [];
 
-        var expectedAssets = PackageInspectionPolicy.MemoryTargetFrameworks
-            .Select(static framework => $"lib/{framework}/DataLinq.Memory.dll")
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var expectedAssets = PrimaryAssemblyPaths(name);
         return archive.Entries
             .Where(entry => expectedAssets.Contains(NormalizeEntryName(entry.FullName)))
             .Select(InspectManagedAssembly)
             .ToArray();
     }
 
-    private static PackageManagedAssemblyInspection InspectManagedAssembly(ZipArchiveEntry entry)
+    private PackageManagedAssemblyInspection InspectManagedAssembly(ZipArchiveEntry entry)
     {
         var asset = NormalizeEntryName(entry.FullName);
         try
@@ -1609,6 +1644,16 @@ public sealed class PackageInspector
             if (string.IsNullOrWhiteSpace(assemblyName))
                 return new PackageManagedAssemblyInspection(asset, null, "Assembly definition name is missing.");
 
+            if (InspectFullPublicSet)
+            {
+                var framework = asset.Split('/')[1];
+                var expected = $".NETCoreApp,Version=v{framework[3..]}";
+                var actual = ReadTargetFramework(metadataReader, assemblyDefinition);
+                if (actual != expected)
+                    return new PackageManagedAssemblyInspection(asset, assemblyName,
+                        $"TargetFrameworkAttribute is '{actual ?? "<missing>"}', expected '{expected}'.");
+            }
+
             return new PackageManagedAssemblyInspection(asset, assemblyName, null);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException and
@@ -1620,6 +1665,40 @@ public sealed class PackageInspector
                 null,
                 $"{exception.GetType().Name} while reading PE/CLI metadata.");
         }
+    }
+
+    private static string? ReadTargetFramework(MetadataReader reader, AssemblyDefinition assembly)
+    {
+        string? framework = null;
+        foreach (var handle in assembly.GetCustomAttributes())
+        {
+            var attribute = reader.GetCustomAttribute(handle);
+            if (attribute.Constructor.Kind != HandleKind.MemberReference)
+                continue;
+            var constructor = reader.GetMemberReference((MemberReferenceHandle)attribute.Constructor);
+            if (constructor.Parent.Kind != HandleKind.TypeReference)
+                continue;
+            var type = reader.GetTypeReference((TypeReferenceHandle)constructor.Parent);
+            if (!reader.StringComparer.Equals(type.Namespace, "System.Runtime.Versioning") ||
+                !reader.StringComparer.Equals(type.Name, "TargetFrameworkAttribute"))
+                continue;
+
+            var blob = reader.GetBlobReader(attribute.Value);
+            if (framework is not null || blob.ReadUInt16() != 1)
+                throw new BadImageFormatException();
+            framework = blob.ReadSerializedString() ?? throw new BadImageFormatException();
+            // The SDK may also emit the FrameworkDisplayName string property.
+            var namedArguments = blob.ReadUInt16();
+            if (namedArguments == 1 && blob.ReadByte() == (byte)CustomAttributeNamedArgumentKind.Property &&
+                blob.ReadSerializationTypeCode() == SerializationTypeCode.String &&
+                blob.ReadSerializedString() == "FrameworkDisplayName")
+                blob.ReadSerializedString();
+            else if (namedArguments != 0)
+                throw new BadImageFormatException();
+            if (blob.RemainingBytes != 0)
+                throw new BadImageFormatException();
+        }
+        return framework;
     }
 
     private static string? ClassifyExecutableSignature(ReadOnlySpan<byte> header)

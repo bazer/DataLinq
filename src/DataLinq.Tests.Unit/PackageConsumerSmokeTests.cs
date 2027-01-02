@@ -6,6 +6,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using System.Xml.Linq;
 using DataLinq.DevTools;
@@ -388,6 +389,68 @@ public sealed class PackageConsumerSmokeTests
             .And.Contains($"-p:NuGetPackageRoot={packagesDirectory}")
             .And.Contains($"-p:NuGetPackageFolders={packagesDirectory}")
             .And.Contains($"-p:RestorePackagesPath={packagesDirectory}");
+    }
+
+    [Test]
+    public async Task AssetsTargets_AcceptsMatchingLibAndReferenceAssemblies()
+    {
+        var targets = CreateAssetsTargets();
+        var findings = new List<PackageConsumerSmokeFinding>();
+
+        PackageConsumerSmokeRunner.ValidateAssetsTargets(
+            JsonSerializer.SerializeToElement(new { targets }), CandidateVersion, findings);
+
+        await Assert.That(findings).IsEmpty();
+    }
+
+    [Test]
+    [Arguments("net11.0", "DataLinq.MySql", "compile", "ref/net10.0/DataLinq.MySql.dll")]
+    [Arguments("net11.0", "DataLinq.MySql", "runtime", "lib/net10.0/DataLinq.MySql.dll")]
+    [Arguments("net11.0", "DataLinq", "compile", "lib/net10.0/DataLinq.dll")]
+    [Arguments("net10.0", "DataLinq.Memory", "runtime", "ref/net10.0/DataLinq.Memory.dll")]
+    [Arguments("net10.0", "DataLinq.SQLite", "compile", "lib/net10.0/_._")]
+    [Arguments("net11.0", "DataLinq.Testing", "runtime", "lib/net11.0/Other.dll")]
+    [Arguments("net10.0", "DataLinq", "runtime", null)]
+    [Arguments("net11.0", "DataLinq.Memory", "compile", null)]
+    public async Task AssetsTargets_RejectsMissingOrFallbackPrimaryAssembly(
+        string framework, string packageId, string group, string? selectedPath)
+    {
+        var targets = CreateAssetsTargets();
+        var package = targets[framework]![$"{packageId}/{CandidateVersion}"]!.AsObject();
+        if (selectedPath is null)
+            package.Remove(group);
+        else
+            package[group] = new JsonObject { [selectedPath] = new JsonObject() };
+        var findings = new List<PackageConsumerSmokeFinding>();
+
+        PackageConsumerSmokeRunner.ValidateAssetsTargets(
+            JsonSerializer.SerializeToElement(new { targets }), CandidateVersion, findings);
+
+        var finding = findings.Single();
+        await Assert.That(finding.Code).IsEqualTo($"assets-target-{group}-mismatch");
+        await Assert.That(finding.Message).Contains(framework).And.Contains($"{packageId}/{CandidateVersion}");
+    }
+
+    private static JsonObject CreateAssetsTargets()
+    {
+        var targets = new JsonObject();
+        foreach (var framework in new[] { "net10.0", "net11.0" })
+        {
+            var target = new JsonObject();
+            targets[framework] = target;
+            foreach (var id in new[] { "DataLinq", "DataLinq.Memory", "DataLinq.SQLite", "DataLinq.MySql", "DataLinq.Testing" })
+            {
+                var compileFolder = id == "DataLinq.MySql" ? "ref" : "lib";
+                target[$"{id}/{CandidateVersion}"] = new JsonObject
+                {
+                    ["type"] = "package",
+                    ["compile"] = new JsonObject { [$"{compileFolder}/{framework}/{id}.dll"] = new JsonObject() },
+                    ["runtime"] = new JsonObject { [$"lib/{framework}/{id}.dll"] = new JsonObject() }
+                };
+            }
+        }
+
+        return targets;
     }
 
     [Test]

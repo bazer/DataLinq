@@ -1184,7 +1184,7 @@ public sealed class PackageConsumerSmokeRunner
         return File.Exists(path) && File.Exists(Path.ChangeExtension(path, ".runtimeconfig.json")) ? path : null;
     }
 
-    private static void ValidateAssetsTargets(
+    internal static void ValidateAssetsTargets(
         JsonElement root,
         string version,
         ICollection<PackageConsumerSmokeFinding> findings)
@@ -1208,16 +1208,52 @@ public sealed class PackageConsumerSmokeRunner
             foreach (var packageId in RequiredPackageIds)
             {
                 var expectedLibrary = $"{packageId}/{version}";
-                if (!target.Value.EnumerateObject().Any(library =>
-                        library.Name.Equals(expectedLibrary, StringComparison.OrdinalIgnoreCase)))
+                var library = target.Value.EnumerateObject().FirstOrDefault(candidate =>
+                    candidate.Name.Equals(expectedLibrary, StringComparison.OrdinalIgnoreCase));
+                if (library.Equals(default(JsonProperty)))
                 {
                     AddError(
                         findings,
                         "assets-target-package-missing",
                         $"Assets target '{target.Name}' does not resolve exact package '{expectedLibrary}'.");
+                    continue;
                 }
+
+                ValidatePrimaryAsset(library, packageId, targetFramework, "compile", findings);
+                ValidatePrimaryAsset(library, packageId, targetFramework, "runtime", findings);
             }
         }
+    }
+
+    private static void ValidatePrimaryAsset(
+        JsonProperty library,
+        string packageId,
+        string targetFramework,
+        string group,
+        ICollection<PackageConsumerSmokeFinding> findings)
+    {
+        var fileName = $"{packageId}.dll";
+        var selected = library.Value.ValueKind == JsonValueKind.Object &&
+                       library.Value.TryGetProperty(group, out var assets) &&
+                       assets.ValueKind == JsonValueKind.Object
+            ? assets.EnumerateObject()
+                .Select(static asset => asset.Name)
+                .Where(path => Path.GetFileName(path).Equals(fileName, StringComparison.OrdinalIgnoreCase))
+                .ToArray()
+            : Array.Empty<string>();
+        var lib = $"lib/{targetFramework}/{fileName}";
+        var reference = $"ref/{targetFramework}/{fileName}";
+        if (selected.Length == 1 &&
+            (selected[0].Equals(lib, StringComparison.OrdinalIgnoreCase) ||
+             group == "compile" && selected[0].Equals(reference, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        var expected = group == "compile" ? $"'{lib}' or '{reference}'" : $"'{lib}'";
+        var actual = selected.Length == 0 ? "<missing>" : string.Join(", ", selected);
+        AddError(findings, $"assets-target-{group}-mismatch",
+            $"Assets target '{targetFramework}' package '{library.Name}' selected {group} asset {actual}. Expected {expected}.");
     }
 
     private static bool AssetsTargetMatchesFramework(string assetsTarget, string targetFramework)

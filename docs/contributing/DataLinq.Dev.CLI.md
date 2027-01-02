@@ -190,6 +190,7 @@ The default expected package set is:
 - `DataLinq.Memory`
 - `DataLinq.CLI`
 - `DataLinq.Tools`
+- `DataLinq.Testing`
 
 The default runtime package set is narrower:
 
@@ -197,6 +198,7 @@ The default runtime package set is narrower:
 - `DataLinq.SQLite`
 - `DataLinq.MySql`
 - `DataLinq.Memory`
+- `DataLinq.Testing`
 
 For every package, the report checks:
 
@@ -219,6 +221,8 @@ For every package, the report checks:
 - analyzer payloads are not placed under runtime assets
 - every `.nupkg` and `.snupkg` records its byte length and SHA-256 and is re-read to prove that the archive set and bytes stayed stable during inspection
 - every expected public package archive and symbol archive records the canonical Git repository identity and one coherent full repository commit
+
+When the expected set includes all seven public packages, each must ship its own managed assembly for exactly `net10.0` and `net11.0`. The inspector checks `lib/<tfm>/<package-id>.dll` for libraries (including `DataLinq.Tools`) and `tools/<tfm>/any/DataLinq.CLI.dll` for the CLI. The assembly name must match the package ID, and its `TargetFrameworkAttribute` must match the target folder. A compatible assembly from another framework cannot satisfy a missing target. Partial inspections retain the Memory rules below.
 
 The core package must contain exactly one copy each of `DataLinq.Generators.dll`, `DataLinq.Generators.deps.json` and `ThrowAway.dll` under `analyzers/dotnet/cs/`.
 
