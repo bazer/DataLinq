@@ -6,7 +6,9 @@ DataLinq has a useful constrained-platform proof now, but the honest public clai
 
 The ordinary supported runtime path is .NET on server, desktop, or test hosts using generated DataLinq models with the SQLite, MySQL, or MariaDB providers. DataLinq 0.9.0 also ships `DataLinq.Memory` as a separate experimental, provider-free, read-only path. Use the [0.9.0 release notes](releases/0.9.md) for the current release boundary and the [changelog](../CHANGELOG.md) for published history.
 
-Current package and repo builds target .NET 8, .NET 9, and .NET 10. Provider behavior is documented separately:
+DataLinq 0.10 targets **.NET 10 and .NET 11**, including the CLI. Applications on .NET 8 or 9 should stay on 0.9.x (0.9.3 is the latest compatible release). To upgrade, retarget the application first, update all DataLinq packages together and rebuild generated models.
+
+Provider behavior is documented separately:
 
 - [SQLite](backends/SQLite.md)
 - [MySQL & MariaDB](backends/MySQL-MariaDB.md)
@@ -28,9 +30,9 @@ The broad claim has to wait until provider coverage, query coverage, browser sto
 
 Runtime target frameworks and the compiler/source-generator host are different contracts.
 
-The 0.9 source generator references `Microsoft.CodeAnalysis.CSharp` 5.0.0. Microsoft's supported mapping makes **Visual Studio 2026 version 18.0 the minimum supported Visual Studio host** for that Roslyn package generation. Visual Studio 2022 is therefore not a supported 0.9 source-generator host merely because the consuming project targets .NET 8 or .NET 9.
+The source generator references `Microsoft.CodeAnalysis.CSharp` 5.0.0. Microsoft's supported mapping makes **Visual Studio 2026 version 18.0 the minimum supported Visual Studio host** for that Roslyn package generation. The IDE must also support the selected SDK.
 
-Command-line builds need a .NET SDK/compiler host containing Roslyn 5.0 or newer. The application output can still target .NET 8, .NET 9, or .NET 10; that runtime TFM says nothing about whether an older IDE compiler can load the analyzer.
+Command-line consumers need Roslyn 5.0 or newer. The generator targets `netstandard2.0` so SDK 10 and 11 compiler hosts can load it. Building the repository itself requires SDK 11.
 
 The generator is packaged as a build-time analyzer under `analyzers/dotnet/cs`. Roslyn assemblies are excluded from the public runtime dependency groups, so this compiler-host minimum does not mean applications deploy Roslyn with DataLinq.
 

@@ -220,17 +220,19 @@ For every package, the report checks:
 - every `.nupkg` and `.snupkg` records its byte length and SHA-256 and is re-read to prove that the archive set and bytes stayed stable during inspection
 - every expected public package archive and symbol archive records the canonical Git repository identity and one coherent full repository commit
 
+The core package must contain exactly one copy each of `DataLinq.Generators.dll`, `DataLinq.Generators.deps.json` and `ThrowAway.dll` under `analyzers/dotnet/cs/`.
+
 `DataLinq.Memory` has an additional fail-closed package policy:
 
 - its description must be exactly `Experimental read-only in-memory backend for generated DataLinq models.`
-- its runtime archive must contain exactly `lib/net8.0/DataLinq.Memory.dll`, `lib/net9.0/DataLinq.Memory.dll`, and `lib/net10.0/DataLinq.Memory.dll`
-- its symbol archive must contain exactly the corresponding three `DataLinq.Memory.pdb` files
+- its runtime archive must contain exactly `lib/net10.0/DataLinq.Memory.dll` and `lib/net11.0/DataLinq.Memory.dll`
+- its symbol archive must contain exactly the corresponding two `DataLinq.Memory.pdb` files
 - its runtime and symbol archives use explicit allowlists: the required assemblies or PDBs, their matching nuspec, the runtime license/readme, and standard NuGet structural or signature metadata are allowed; every other entry is rejected
 - each expected runtime DLL must contain valid CLI assembly metadata and have the assembly definition name `DataLinq.Memory`
-- it must have exactly one dependency group for each of `net8.0`, `net9.0`, and `net10.0`, with no other groups
+- it must have exactly one dependency group for each of `net10.0` and `net11.0`, with no other groups
 - each dependency group must contain only one `DataLinq` dependency at the exact Memory package version, with exactly `Build,Analyzers` excluded
 - analyzer, runtime, build, build-transitive, tool, and native assets are forbidden
-- all non-empty runtime and symbol entries are checked for PE, ELF, Mach-O, WebAssembly, and static-archive signatures; only the validated managed DLLs at the three expected runtime paths are permitted executable images
+- all non-empty runtime and symbol entries are checked for PE, ELF, Mach-O, WebAssembly, and static-archive signatures; only the validated managed DLLs at the two expected runtime paths are permitted executable images
 - dependency ids, asset paths, and managed library contents are checked for `DataLinq.SQLite`, `DataLinq.MySql`, `Microsoft.Data.Sqlite`, `MySqlConnector`, `SQLitePCLRaw`, `e_sqlite3`, `Microsoft.CodeAnalysis`, `Remotion.Linq`, and `DataLinq.Generators`
 - generator assets remain owned by the core `DataLinq` package; `DataLinq.Memory` must not duplicate them
 
@@ -276,7 +278,7 @@ dotnet run --project DataLinq.Dev.CLI -- package-smoke --package-dir artifacts/n
 
 `--package-dir` and `--version` are required. The version must be one valid exact package version. `--output` must name a missing or empty directory; when omitted, the command creates a unique directory under `artifacts/dev/package-smoke/`. Candidate, fixture, and output paths must not traverse reparse points, and output cannot equal or sit below either source directory.
 
-New reports use outer schema `v0.9.package-consumer-smoke-report.v2`; the fixture's deliberately small execution payload remains `v0.9.package-consumer-execution.v1`. The report records start/completion time, outcome, process exit, whether the complete five-command invocation ran, candidate and restored-package SHA-256 identities, one generated-source result for each of net8/net9/net10, command logs, and report paths. Markdown is promoted before JSON, making `report.json` the completion marker. A failed or incomplete invocation returns exit code `1`.
+New reports use outer schema `v0.10.package-consumer-smoke-report.v1`; the fixture's deliberately small execution payload remains `v0.9.package-consumer-execution.v1`. The report records start/completion time, outcome, process exit, whether the complete five-command invocation ran, candidate and restored-package SHA-256 identities, generated-source and execution results for both net10 and net11, command logs, and report paths. Markdown is promoted before JSON, making `report.json` the completion marker. A failed or incomplete invocation returns exit code `1`.
 
 This command assumes a trusted developer-controlled release machine. Its purpose is to catch wrong versions, stale or mixed package candidates, restore drift, build failures, missing generated output, and consumer regressions. It is not intended to defend against a malicious local process changing the SDK, environment, filesystem, or artifacts during execution. Stronger supply-chain guarantees belong in a controlled signed CI release workflow, not in this local smoke runner.
 
@@ -288,10 +290,10 @@ The smoke fails closed unless all of these hold:
 - only the fixed four-file fixture manifest is copied, and the project must match the approved SDK/property/package/version-guard shape exactly; imports, direct references, analyzers, linked compile items, extra targets, extra packages, and extra source/build files are rejected before restore
 - inherited MSBuild/NuGet redirect and import-hook variables are removed, automatic response and directory build/package imports are disabled, and restore/build explicitly pin the assets, project-extensions, package-cache, configuration, output, HTTP-cache, scratch, and temporary roots
 - NuGet source mapping restricts `DataLinq*` to the selected candidate directory while external dependencies use NuGet.org
-- the one pinned `project.assets.json` records only the generated configuration and isolated package cache, has no fallback folder or project library, covers `net8.0`, `net9.0`, and `net10.0`, and resolves all five direct DataLinq packages as packages at the exact version
+- the one pinned `project.assets.json` records only the generated configuration and isolated package cache, has no fallback folder or project library, covers `net10.0` and `net11.0`, and resolves all five direct DataLinq packages as packages at the exact version
 - each restored DataLinq package records the selected local source and its cached `.nupkg` SHA-256 matches the selected candidate
-- all three supported target frameworks build and each TFM's emitted compiler-generated source contains the expected generated database and mutable row
-- the net10 executable passes generated-model Memory seed/find/query, real shared-cache in-memory SQLite create/insert/query, and the MySQL public-surface compilation probe; the summary reports success only after the runner validates the exit code, schema, framework, and exact payload rather than trusting the fixture's aggregate bit
+- both supported target frameworks build and each TFM's emitted compiler-generated source contains the expected generated database and mutable row
+- each executable runs on its matching runtime and passes generated-model Memory seed/find/query, real shared-cache in-memory SQLite create/insert/query, and the MySQL public-surface compilation probe; the summary reports success only after the runner validates the exit code, schema, framework, and exact payload rather than trusting the fixture's aggregate bit
 
 This is package-consumer evidence, not packaged Native AOT, trimming, or browser evidence. Run `package-report` against the same fresh candidate first, then run package-backed `size-report --target v0.9 --package-dir ... --version ...` for the separate constrained-runtime gate.
 
@@ -307,11 +309,11 @@ dotnet run --project DataLinq.Dev.CLI -- api-report --baseline-version 0.9.2 --b
 
 `--baseline-dir`, `--candidate-dir`, and `--candidate-version` are required. `--baseline-version` defaults to `0.9.2`, the accepted fixed compatibility baseline for 0.10. Explicit 0.9.0 comparisons remain available as historical diagnostics, not required release gates. Omitting `--baseline-lock` selects `test-infra/api-compatibility/v<baseline-version>-packages.json`. The tracked 0.9.0 and 0.9.2 locks use the 0.10 release policy; explicit `--baseline-version 0.8.0` retains the historical 0.9 policy and unchanged 0.8 lock. Unknown release lines and ambiguous versions are rejected. Each lock binds exact NuGet.org package-byte SHA-256 values, repository URL/commit, and local Git tag identity (including the annotated 0.9.0 tag's peeled commit). The baseline directory is explicit: the command never discovers a convenient global cache copy or silently downloads a replacement. `--output` must name a missing, non-overlapping path; omitting it creates a unique directory under `artifacts/dev/api-report/`.
 
-The 0.10 comparison set is `DataLinq`, `DataLinq.SQLite`, `DataLinq.MySql`, `DataLinq.Memory`, `DataLinq.Tools`, and the exact `tools/<tfm>/any/DataLinq.CLI.dll` assets for `net8.0`, `net9.0`, and `net10.0`. Memory is an existing baseline package: a removed or incompatible Memory API is a compatibility break. CLI assets are compared baseline-to-candidate per TFM and candidate net8 is compared bidirectionally with net9 and net10 so a framework-only addition is not mislabeled as a harmless baseline addition. The 0.10 candidate also validates the new `DataLinq.Testing` package across its three target frameworks. Only the historical 0.8-to-0.9 policy treats Memory as new, validating its current package consistency and recording its first three public surfaces.
+The locked 0.9.2 baseline retains all original .NET 8, 9 and 10 assets. ApiCompat compares the five existing libraries, including Memory, with the .NET 10 and 11 candidate. It reports each retired framework as a baseline break (`PKV006`). Compare the CLI’s baseline `tools/net10.0/any/DataLinq.CLI.dll` with both candidate assemblies, then compare the two candidate assemblies in both directions. Review both new `DataLinq.Testing` surfaces. The historical 0.8-to-0.9 policy keeps its original three targets and treats Memory as new.
 
 After source inspection, the command copies every exact nupkg into its fresh evidence root, verifies that the aggregate identities did not change during copying, holds the copied inputs against concurrent writes, and re-inspects them after all comparisons. Snapshots and ApiCompat consume those evidence-owned bytes rather than reopening mutable ignored source directories throughout the run.
 
-The 0.10 policy writes schema `v0.10.api-compatibility-report.v1`; the historical policy retains `v0.9.api-compatibility-report.v2`. Each run records its `ReleasePolicy` and retains `report.json`/`report.md`, raw standard output/error for every pinned ApiCompat invocation, generated suppression XML when emitted, and a metadata snapshot for every selected compile asset. A successful zero-diagnostic invocation has exit/log evidence and a null suppression path because ApiCompat 10.0.400 creates no empty XML file. ApiCompat is authoritative for compatibility classification. Snapshot semantic API hashes exclude MVID and whole-file hash and remain supplemental review/provenance evidence.
+The 0.10 policy writes schema `v0.10.api-compatibility-report.v1`; the historical policy retains `v0.9.api-compatibility-report.v2`. Each run records its `ReleasePolicy` and retains `report.json`/`report.md`, raw standard output/error for every pinned ApiCompat invocation, generated suppression XML when emitted, and a metadata snapshot for every selected compile asset. A successful zero-diagnostic invocation has exit/log evidence and a null suppression path because ApiCompat 11.0.101 creates no empty XML file. ApiCompat is authoritative for compatibility classification. Snapshot semantic API hashes exclude MVID and whole-file hash and remain supplemental review/provenance evidence.
 
 Findings are deliberately separated:
 

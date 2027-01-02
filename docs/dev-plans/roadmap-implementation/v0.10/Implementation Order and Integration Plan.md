@@ -7,7 +7,7 @@
 
 **Target release:** 0.10.
 
-**Last reviewed:** 2026-11-14 (W6 package migration, transactional seeding and DI replacement).
+**Last reviewed:** 2027-01-02 ([#269](https://github.com/bazer/DataLinq/issues/269), runtime and package targets before W8).
 
 **Authority:** The [0.10 implementation roadmap](README.md) owns release scope. This document owns dependency order, shared-contract decisions, merge gates, and stop rules.
 
@@ -42,7 +42,7 @@ Complete the audit and decide/test:
 - enforce revised AAPI-8: public key/single-reference lookups, query/relation terminals, collection accessors, and disposal use `ValueTask`; prepared scalar/row execution, mutations, transaction completion/callbacks, and other non-LINQ awaitable operations use `Task`, with generic result types as appropriate; measure implementation costs without claiming a signature alone proves a performance improvement
 - enforce AAPI-11's approved breaking rename to `AsKeyValuePairs()`, restoring standard row `AsEnumerable()`; A10 owns the narrow synchronous correction before async execution work, with T10 follow-through for custom/testing implementations and explicit source/binary migration evidence
 - enforce AAPI-12's explicit async row view, local predicate semantics, and collection accessor names/result shapes
-- enforce AAPI-13's normal transitive `System.Linq.AsyncEnumerable` dependency only for .NET 8/9 when implementing the async surface; pin its version centrally and verify packed dependency groups and consumers on .NET 8/9/10
+- verify framework async LINQ on .NET 10 and 11 with packed consumers. The 8/9 fallback in AAPI-13 is obsolete for this release.
 - enforce AAPI-14 and AAPI-51 through AAPI-53: one async collection row primitive, overridable acyclic defaults, explicit unsupported capability, concrete member exposure, and consistent relation-scoped keyed results without synchronous database fallback or recursive forwarding
 - enforce AAPI-15's public model-base visibility, overridable single-reference methods, and focused generated-name/inheritance diagnostics without automatically expanding mutable/shared model interfaces
 - enforce AAPI-16's required-reference validation in both synchronous and asynchronous navigation, nullable optional references, and duplicate-target failures; A10 owns runtime/generator work with T10 parity and explicit migration evidence
@@ -68,7 +68,7 @@ Complete the audit and decide/test:
 - enforce AAPI-96 through AAPI-99: preserved concrete/shared/protected constructors and options property/interface defaults, bounded immutable pre-setup capture, DLG004 conflict binding/locations/database isolation, and retained synchronous MariaDB constructor probing
 - enforce AAPI-100 through AAPI-102: class-based raw model readers and provider-transaction completion/disposal with unsupported legacy defaults, preserved managed ownership, exact diagnostic enum assignments, and the DataLinq execution-options namespace
 - enforce AAPI-103 through AAPI-105: exact unconstrained query Min/Max nullable declarations, complete local relation predicate/numeric/generic extrema overloads, and inherited provider-interface disposal defaults with concrete/base dispatch and no synchronous fallback
-- enforce AAPI-106 through AAPI-111: core validation types/snapshots, complete differences and independent failure policy, comparison-scoped Include/empty schemas, bounded per-command timeout, async LINQ 10.0.12 on .NET 8/9, and locked 0.9.2 compatibility including Memory with actual emitted evidence
+- enforce AAPI-106 through AAPI-111: core validation types/snapshots, complete differences and independent failure policy, comparison-scoped Include/empty schemas, bounded per-command timeout, framework async LINQ on both supported targets, and locked 0.9.2 compatibility including Memory with actual emitted evidence
 
 Relation query composition is excluded from 0.10 under revised AAPI-10. Its [backlog proposal](../../query-and-runtime/Relation-Scoped%20Queries.md) creates no parser, test-helper query capability, or release-gate dependency here; existing database/transaction query roots remain in scope.
 
@@ -160,7 +160,8 @@ flowchart TD
     W3 --> W8["W8 provisional integration evidence"]
     W5 --> W8
     W6B --> W8
-    W7 --> W8
+    W7 --> SDK["SDK 11 and package consumers on .NET 10 and 11"]
+    SDK --> W8
     W8 --> W9["W9 frozen-candidate closeout"]
 ```
 
@@ -361,7 +362,7 @@ Exit gate:
 
 - Give a handler the real W4 factory directly or replace its configured database in a test host. Exercise successful writes and a constraint failure that rolls back an earlier write.
 - Route the target model/key, default alias and generated services to the borrowed fixture. Validate its initialized schema when W5 validation is enabled.
-- Verify persisted state independently of the fixture cache. Cover host/fixture lifetimes and external .NET 8/9/10 consumers. Keep provider-specific and existing Memory regression evidence in their respective suites.
+- Verify persisted state independently of the fixture cache. Cover host/fixture lifetimes and external .NET 10 and 11 consumers. Keep provider-specific and existing Memory regression evidence in their respective suites.
 
 ### W7: Source Alias Correctness
 
@@ -377,6 +378,17 @@ Required work:
 - generator approval/runtime coverage for aliases and neighboring type forms
 
 Exit gate: all acceptance criteria in [issue #93](https://github.com/bazer/DataLinq/issues/93) are covered without unrelated generator redesign.
+
+### Runtime and dependency upgrade before W8
+
+[#269](https://github.com/bazer/DataLinq/issues/269) changes the release targets before [#106](https://github.com/bazer/DataLinq/issues/106) collects integrated evidence. Build with SDK 11 and C# 14. Keep the tests, comparable benchmarks, trimming and Native AOT hosts on .NET 10. Use .NET 11 for WebAssembly. Rebuild and execute packaged consumers on both runtimes, including an SDK 10 compiler check. Applications upgrading from .NET 8 or 9 must retarget and regenerate their models.
+
+- Ship the generator as a `netstandard2.0` analyzer. Keep Roslyn CSharp 5.0.0 so SDK 10 can load it. Raising the compiler dependency above the host causes CS9057. Tools runs its own source parser in the application and uses Roslyn 5.13.0. The independent analyzer package also uses 5.13.0.
+- Match Extensions, SQLite and the EF coexistence fixture to each framework (10.0.16 and 11.0.1). Requiring Extensions 11 on .NET 10 causes NU1605 in applications with direct 10.x references. Both SQLite versions contain the [pool ownership fix](https://github.com/dotnet/efcore/issues/39008). Repeat the [W0-F1 checks](SQLite%20Pool%20Ownership%20Investigation.md#remaining-integration-work) before closeout.
+- Verify MySqlConnector 3 on both server families, including GUID storage, connection reuse and telemetry. Exercise all four command-line tools after the System.CommandLine 3 update.
+- Use TUnit 1.75.0. With an empty provider method source, 1.76.0 and 1.96.0 invoked a test with no arguments. The latter failed six server-only tests in the SQLite plan. Skipping empty sources would violate the zero-skip shard policy.
+- Keep the 0.9.2 baseline lock unchanged. Review PKV006 for each retired framework in each of the five existing libraries, the two obsolete cross-framework lock-field dispositions and the existing relation API breaks. Compare both CLI builds with the published .NET 10 assembly. Review the two new Testing surfaces.
+- Run the full provider, platform and performance checks at W8. Retain the SQLite WASM0001 warnings and investigate the Memory scanner’s existing friend-assembly matches against the new artifacts. Repeat the required checks for the exact W9 candidate.
 
 ### W8: Provisional Integration Evidence
 

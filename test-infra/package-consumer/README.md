@@ -12,6 +12,8 @@ SQLite UUID declaration; and compiles and loads the public MySQL database surfac
 a server. It also provisions a SQLite fixture and reads back a committed seed. Its final standard-output line
 is schema `v0.9.package-consumer-execution.v1` JSON, and any mismatch returns a nonzero exit code.
 
+The smoke runner builds and executes both `net10.0` and `net11.0`. Each execution reports the actual runtime major and must match its build target. CI also compiles this fixture with SDK 10 outside the repository SDK policy.
+
 Supply `DataLinqCandidateVersion` during restore, build, and run. Release tooling must also constrain
 the `DataLinq*` package source to the requested fresh local feed and use an isolated package cache;
 an ordinary global NuGet cache is not acceptable release provenance.

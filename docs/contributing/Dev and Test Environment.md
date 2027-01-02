@@ -6,7 +6,7 @@ If you only want to use DataLinq from another application, start with the normal
 
 ## TLDR
 
-For the normal Windows contributor path, install Git and the .NET 10 SDK. Install Podman with WSL 2 support when server-backed tests are needed. Start with:
+For the normal Windows contributor path, install Git and the .NET 10 and 11 SDKs. Install Podman with WSL 2 support when server-backed tests are needed. Start with:
 
 ```powershell
 git clone https://github.com/bazer/DataLinq.git
@@ -26,7 +26,7 @@ During iteration, run only focused tests for the behavior being edited. Run `qui
 Install these first:
 
 - Git
-- .NET 10 SDK
+- .NET 11 SDK for repository builds and .NET 10 SDK for compiler compatibility and the test runtime
 - Podman for MySQL/MariaDB tests; focused local suites and `quick` do not need it
 
 On Windows, install Podman with the WSL 2 backend. The server-backed tests use Linux containers, not Windows containers.
@@ -87,7 +87,7 @@ Check the installed .NET SDKs:
 dotnet --info
 ```
 
-You need a .NET 10 SDK because the active test projects target `net10.0`. The library packages also target .NET 8 and .NET 9, but the contributor test lane is a .NET 10 lane.
+The root `global.json` selects a stable 11.0 SDK (11.0.100 or later). Keep the .NET 10 runtime and ASP.NET Core shared framework installed for tests, benchmarks and host consumers. The package checks also use SDK 10 outside the checkout to exercise the oldest supported compiler. For a solution build, run `dotnet workload restore src/DataLinq.sln` from the repository root to install the SDK 11 WebAssembly tools.
 
 Restore the WebAssembly workload used by the Blazor WebAssembly smoke project. Run this from the `src` folder so `dotnet` discovers `DataLinq.sln`:
 

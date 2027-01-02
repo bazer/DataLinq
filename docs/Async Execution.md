@@ -28,7 +28,7 @@ using DataLinqAsync = DataLinq.Linq.DataLinqAsyncQueryableExtensions;
 var count = await DataLinqAsync.CountAsync(db.Query().Departments, cancellationToken);
 ```
 
-These methods reject queries owned by another query provider. On .NET 8 and 9, DataLinq brings `System.Linq.AsyncEnumerable` transitively for local async sequence composition. .NET 10 uses the framework implementation.
+These methods reject queries owned by another query provider. Both .NET 10 and 11 provide async LINQ for local sequence composition.
 
 ## Deferred sequences and capture
 

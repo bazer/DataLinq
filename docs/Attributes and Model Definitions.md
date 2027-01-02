@@ -314,7 +314,7 @@ This attribute supports a `UUIDVersion` argument, including `Version4` and `Vers
 
 Use it on `Guid` properties. Anything else is a model error, not a meaningful configuration.
 
-Generated mutable models initialize Version4 with `Guid.NewGuid()` and Version7 with DataLinq's RFC 9562 runtime helper, which works on `net8.0`, `net9.0`, and `net10.0`. The parameterless generated constructor owns client-default evaluation. A generated constructor with required arguments delegates to it and does not generate another UUID, so each new mutable instance evaluates each dynamic default once. Constructing a mutable copy from an immutable instance preserves the existing values instead of generating replacements.
+Generated mutable models initialize Version4 with `Guid.NewGuid()` and Version7 with DataLinq's RFC 9562 runtime helper, which works on `net10.0` and `net11.0`. The parameterless generated constructor owns client-default evaluation. A generated constructor with required arguments delegates to it and does not generate another UUID, so each new mutable instance evaluates each dynamic default once. Constructing a mutable copy from an immutable instance preserves the existing values instead of generating replacements.
 
 Version7 embeds the current UTC Unix timestamp in milliseconds and fills the remaining 74 usable bits with random data. This is the same stateless contract as .NET's `Guid.CreateVersion7()`: it does not promise invocation order within one millisecond, monotonic behavior after clock rollback, or distributed sequencing. RFC-order text/binary storage retains the timestamp prefix's lexical ordering; legacy little-endian binary storage does not.
 

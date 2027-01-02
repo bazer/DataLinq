@@ -4,7 +4,7 @@
 
 ## Package boundary
 
-- Targets .NET 8, .NET 9, and .NET 10.
+- Targets .NET 10 and .NET 11.
 - Constructs one isolated store with `MemoryDatabase<TDatabase>`.
 - Seeds generated mutable rows once per table with `Seed<TModel>(IEnumerable<Mutable<TModel>>)`. A successful seed is snapshotted and published atomically.
 - Finds a generated model by one non-null model-side primary-key value with `Find<TModel>(object)`. A miss returns `null`; converter-backed keys use the shared canonical-value boundary.

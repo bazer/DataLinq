@@ -6,10 +6,10 @@ These fixtures have no friend-assembly access or DataLinq project references. Th
 | --- | --- |
 | `Legacy092Consumer` | Builds a DLL against exact 0.9.2 core/SQLite/MySQL packages. Contains synchronous-only implementations/subclasses, old constructor calls, a covariant reference and static-interface implementer, and a generated SQLite model with synchronous execution. |
 | `AsyncPackageConsumer` | Loads the unchanged matching-TFM old DLL into a candidate-package process. Exercises new unsupported defaults, old generated execution, the static lookup metadata contract, and public/generated async SQLite calls. Also compiles/runs the existing non-friend public source consumer. |
-| `AsyncEfCoexistence` | Uses pinned EF Core 9.0.5 and DataLinq imports. Static aliases compile and reject foreign query providers for scalar, nullable, anonymous, interface and DTO query receivers. `ExpectAmbiguity=true` must fail with CS0121. This fixture does not run an EF database. |
+| `AsyncEfCoexistence` | Uses EF Core 10.0.16 or 11.0.1 according to target and DataLinq imports. Static aliases compile and reject foreign query providers for scalar, nullable, anonymous, interface and DTO query receivers. `ExpectAmbiguity=true` must fail with CS0121. This fixture does not run an EF database. |
 | `AsyncMemoryConsumer` | Resolves core and Memory only. Exercises supported async query/lookup, cancellation, unsupported aggregation and a separate graph mock. Its package graph must contain no SQLite/MySQL/MariaDB dependency. |
 
-All four target net8.0/net9.0/net10.0. The linked simple model is shared with the existing package smoke. The packed host also generates composite converted-key models, compiles all nineteen mutation receiver forms, executes shared required/optional navigation, and captures a focused compiled contract manifest. The same constructor-binding source compiles against baseline and candidate; expression inspection checks the selected SQLite untyped-null overload. An old derived SQL provider constructs/disposes without contacting a server. An old call to removed keyed AsEnumerable is expected to fail with MissingMethodException, recording the approved break explicitly. Full lifetime, DLG004, nullable-disabled and provider cases remain in the generator/unit/provider suites.
+All four target net10.0/net11.0. The linked simple model is shared with the existing package smoke. The packed host also generates composite converted-key models, compiles all nineteen mutation receiver forms, executes shared required/optional navigation, and captures a focused compiled contract manifest. The same constructor-binding source compiles against baseline and candidate; expression inspection checks the selected SQLite untyped-null overload. An old derived SQL provider constructs/disposes without contacting a server. An old call to removed keyed AsEnumerable is expected to fail with MissingMethodException, recording the approved break explicitly. Full lifetime, DLG004, nullable-disabled and provider cases remain in the generator/unit/provider suites.
 
 ## Restore and build
 
@@ -47,7 +47,7 @@ foreach ($fixture in 'AsyncPackageConsumer','AsyncMemoryConsumer','AsyncEfCoexis
 }
 ```
 
-Run `Verify-W3ConsumerOutputs.ps1` after successful builds. It checks package hashes against the selected archives and the locked baseline, records source/assets and executable hashes, checks the transitive async LINQ version on 8/9 and its absence on 10, rejects SQL dependencies in the Memory graph, and verifies the executed core DLL matches the selected restored package. It copies each old DLL once into the evidence directory and runs all nine fixture/runtime combinations without rebuilding it. Runtime-major checks prevent a major-version roll-forward from posing as missing-runtime evidence. The output directory must be fresh.
+Run `Verify-W3ConsumerOutputs.ps1` after successful builds. It checks package hashes against the selected archives and the locked baseline, records source/assets and executable hashes, checks that both targets use framework async LINQ, rejects SQL dependencies in the Memory graph, and verifies the executed core DLL matches the selected restored package. It copies each old DLL once into the evidence directory and runs all six fixture/runtime combinations without rebuilding it. Runtime-major checks prevent a major-version roll-forward from posing as missing-runtime evidence. The output directory must be fresh.
 
 Each packed-host execution also writes `contract-<tfm>.json`: reflected public/protected execution methods, constructors, generic constraints, nullable metadata, optional values, enum values, generated methods and inherited default disposal. Use `Export-W3ContractReview.ps1` to project the .NET 10 capture into the tracked [review manifest](../../test-infra/api-compatibility/w3/README.md). Original ApiCompat metadata is still authoritative for binary/API comparison.
 
@@ -56,7 +56,6 @@ Each packed-host execution also writes `contract-<tfm>.json`: reflected public/p
   -CandidateDirectory artifacts/nuget-release/0.10.0-w3.78d1b3c4 `
   -CandidateVersion 0.10.0-w3.78d1b3c4 `
   -BaselineDirectory artifacts/api-baseline/w0-20260916/0.9.2 `
-  -DotNet9 artifacts/runtimes/dotnet9-9.0.20/dotnet.exe `
   -OutputDirectory artifacts/w3-consumers/78d1b3c4/verified
 ```
 

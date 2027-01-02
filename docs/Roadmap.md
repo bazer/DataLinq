@@ -126,6 +126,7 @@ DataLinq 0.10 is planned as an application-adoption and integration release:
 
 The required release outcomes are:
 
+- .NET 10 and .NET 11 packages and CLI, with .NET 8 and 9 applications remaining on 0.9.x
 - async and cancelable query, explicit relation-load, mutation, and transaction execution across SQLite, MySQL, and MariaDB, using native provider async where the provider genuinely supports it and documenting provider limitations
 - cancellation propagated to provider commands without `Task.Run`, sync-over-async, or hidden property I/O
 - dependency-injection registration with explicit read-root, provider, unit-of-work, transaction, and disposal ownership

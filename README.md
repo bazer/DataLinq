@@ -9,7 +9,7 @@
 [![NuGet DataLinq.Memory](https://img.shields.io/nuget/v/DataLinq.Memory?logo=nuget)](https://www.nuget.org/packages/DataLinq.Memory/)
 [![NuGet DataLinq.CLI](https://img.shields.io/nuget/v/DataLinq.CLI?logo=nuget)](https://www.nuget.org/packages/DataLinq.CLI/)
 [![License: MIT](https://img.shields.io/github/license/bazer/DataLinq)](https://github.com/bazer/DataLinq/blob/master/LICENSE.md)
-[![.NET 8, 9, 10](https://img.shields.io/badge/.NET-8%20%7C%209%20%7C%2010-512BD4?logo=dotnet)](https://github.com/bazer/DataLinq#installation)
+[![.NET 10 and 11](https://img.shields.io/badge/.NET-10%20%7C%2011-512BD4?logo=dotnet)](https://github.com/bazer/DataLinq#installation)
 [![Supported targets](https://img.shields.io/badge/targets-SQLite%20%7C%20MySQL%208.4%2F9.7%20%7C%20MariaDB%2010.11%2F11.4%2F11.8%2F12.3-0A7BBB)](https://datalinq.org/)
 
 [Documentation website](https://datalinq.org/) | [Getting started](https://datalinq.org/docs/getting-started/Installation.html) | [DataLinq 0.9.3 release](https://github.com/bazer/DataLinq/releases/tag/0.9.3) | [Changelog](https://datalinq.org/CHANGELOG.html)
@@ -31,7 +31,7 @@ DataLinq makes a narrower trade:
 - **Honest LINQ support:** documented query shapes are backed by tests; unsupported shapes should fail clearly.
 - **Schema trust tooling:** `validate` and `diff` compare generated model metadata against live provider metadata without pretending to be full migrations.
 
-DataLinq 0.9 supports SQLite, MySQL, and MariaDB on .NET 8, .NET 9, and .NET 10. It also ships the experimental, provider-free, read-only [`DataLinq.Memory`](https://www.nuget.org/packages/DataLinq.Memory) backend for explicitly seeded generated models.
+DataLinq supports SQLite, MySQL, and MariaDB. It also ships the experimental, provider-free, read-only [`DataLinq.Memory`](https://www.nuget.org/packages/DataLinq.Memory) backend for explicitly seeded generated models.
 
 ### When It Fits
 
@@ -69,9 +69,9 @@ The CLI is installed as a dotnet tool named `datalinq`:
 dotnet tool install --global DataLinq.CLI
 ```
 
-Current package and repo builds target .NET 8, .NET 9, and .NET 10.
+DataLinq 0.10 targets **.NET 10 and .NET 11**, including the CLI. Applications on .NET 8 or 9 should stay on 0.9.x (0.9.3 is the latest compatible release). To upgrade, retarget the application first, update all DataLinq packages together and rebuild generated models. Building this branch requires the .NET 11 SDK.
 
-The 0.9 source generator is built against Roslyn 5.0. Visual Studio users therefore require Visual Studio 2026 version 18.0 or newer; command-line builds require a .NET SDK/compiler host containing Roslyn 5.0 or newer. Runtime target-framework support does not make Visual Studio 2022 a supported 0.9 generator host. See [Platform Compatibility](https://datalinq.org/docs/Platform%20Compatibility.html#compiler-host-compatibility) and Microsoft's [Roslyn package/Visual Studio mapping](https://learn.microsoft.com/en-us/visualstudio/extensibility/roslyn-version-support?view=visualstudio).
+The source generator is built against Roslyn 5.0. Visual Studio users therefore require Visual Studio 2026 version 18.0 or newer; command-line builds require a .NET SDK/compiler host containing Roslyn 5.0 or newer. See [Platform Compatibility](https://datalinq.org/docs/Platform%20Compatibility.html#compiler-host-compatibility) and Microsoft's [Roslyn package/Visual Studio mapping](https://learn.microsoft.com/en-us/visualstudio/extensibility/roslyn-version-support?view=visualstudio).
 
 ### Configuration
 The CLI reads `datalinq.json` and, if present next to it, `datalinq.user.json`.

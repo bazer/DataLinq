@@ -15,7 +15,7 @@ dotnet add package DataLinq
 dotnet add package DataLinq.Memory
 ```
 
-The package targets .NET 8, .NET 9, and .NET 10.
+The 0.10 package targets .NET 10 and .NET 11.
 
 ## Create, seed, and query
 
