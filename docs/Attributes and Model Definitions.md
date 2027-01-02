@@ -255,7 +255,7 @@ For a legal enum constant, the source generator stores its resolved underlying i
 
 ### `[DefaultDecimal(...)]`
 
-C# disallows decimal attribute arguments. Use an invariant fixed-point string literal for a fixed decimal default.
+C# disallows decimal attribute arguments. Use an invariant fixed-point string literal on a `decimal` or `decimal?` property. DataLinq rejects other property types before converting the default.
 
 ```csharp
 [Type(DatabaseType.MariaDB, "decimal", 10, 2)]

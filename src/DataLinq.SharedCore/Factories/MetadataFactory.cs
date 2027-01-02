@@ -3145,6 +3145,14 @@ public static partial class MetadataFactory
 
                 var defaultAttribute = defaultAttributes[0];
 
+                if (defaultAttribute.Value is decimal &&
+                    property.CsType.Name is not ("decimal" or "System.Decimal" or "global::System.Decimal"))
+                {
+                    return CreateValuePropertyFailure(
+                        property,
+                        $"Decimal-valued defaults require a decimal or decimal? property, but '{GetValuePropertyDisplayName(property)}' has C# type '{property.CsType.Name}'.");
+                }
+
                 if (defaultAttribute.Value is Guid && !IsGuidType(property.CsType.Name))
                 {
                     return CreateValuePropertyFailure(

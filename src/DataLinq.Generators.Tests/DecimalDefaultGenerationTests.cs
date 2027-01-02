@@ -16,6 +16,46 @@ namespace DataLinq.Generators.Tests;
 public class DecimalDefaultGenerationTests : GeneratorTestBase
 {
     [Test]
+    public async Task DecimalDefaultOnInt_FailsModelReadingAndGeneratorBeforeRounding()
+    {
+        var tree = CSharpSyntaxTree.ParseText("""
+            using DataLinq;
+            using DataLinq.Attributes;
+            using DataLinq.Instances;
+            using DataLinq.Interfaces;
+            using DataLinq.Mutation;
+            namespace Billing;
+            [Database("billing")]
+            public partial class BillingDb(DataSourceAccess dataSource) : IDatabaseModel<BillingDb>
+            {
+                public DbRead<Invoice> Invoices { get; } = new(dataSource);
+            }
+            [Table("invoices")]
+            public abstract partial class Invoice(IRowData rowData, IDataSourceAccess dataSource)
+                : Immutable<Invoice, BillingDb>(rowData, dataSource), ITableModel<BillingDb>
+            {
+                [PrimaryKey, Column("id")]
+                public abstract int Id { get; }
+
+                [Column("amount"), DefaultDecimal("1.75")]
+                public abstract int Amount { get; }
+            }
+            """, path: "Invoice.cs");
+
+        var result = new MetadataFromModelsFactory(new MetadataFromInterfacesFactoryOptions())
+            .ReadSyntaxTrees(tree.GetRoot().DescendantNodes().OfType<TypeDeclarationSyntax>().ToImmutableArray()).Single();
+        await Assert.That(result.TryUnwrap(out _, out var failure)).IsFalse();
+        const string message = "Decimal-valued defaults require a decimal or decimal? property";
+        await Assert.That(failure.Message).Contains(message);
+        await Assert.That(failure.Message).Contains("Invoice.Amount");
+
+        var (_, diagnostics, generated) = RunGeneratorWithDiagnostics([tree]);
+        await Assert.That(diagnostics.Any(x => x.Severity == DiagnosticSeverity.Error &&
+            x.GetMessage().Contains(message) && x.GetMessage().Contains("Invoice.Amount"))).IsTrue();
+        await Assert.That(string.Join("\n", generated)).DoesNotContain("this.Amount = 2;");
+    }
+
+    [Test]
     public async Task FixedDecimals_CompileAndRoundTripWithExactScaleUnderCommaCulture()
     {
         var original = CultureInfo.CurrentCulture;
@@ -32,7 +72,7 @@ public class DecimalDefaultGenerationTests : GeneratorTestBase
                                 new MetadataColumnDraft("id") { PrimaryKey = true, DbTypes = [new DatabaseColumnType(DatabaseType.MariaDB, "int")] }),
                             Property("DigitalFakturaavgift", 10, 2, new DefaultAttribute(0.00m)),
                             Property("Amount", 29, 4, new DefaultDecimalAttribute("-1234567890123456789012345.6780")),
-                            Property("Rate", 29, 28, new DefaultAttribute(0.0000000000000000000000000001m))
+                            Property("Rate", 29, 28, new DefaultAttribute(0.0000000000000000000000000001m), nullable: true)
                         ]
                     }, new MetadataTableDraft("invoices"))]
             };
@@ -45,6 +85,7 @@ public class DecimalDefaultGenerationTests : GeneratorTestBase
                 .Where(x => x.Severity == DiagnosticSeverity.Error)).IsEmpty();
 
             var source = string.Join("\n", files.Select(x => x.contents));
+            await Assert.That(source).Contains("decimal? Rate");
             var generatedCode = string.Join("\n", generated.Select(x => x.ToString()));
             var reparsed = new MetadataFromModelsFactory(new MetadataFromInterfacesFactoryOptions())
                 .ReadSyntaxTrees(trees.SelectMany(x => x.GetRoot().DescendantNodes())
@@ -72,8 +113,8 @@ public class DecimalDefaultGenerationTests : GeneratorTestBase
         }
     }
 
-    private static MetadataValuePropertyDraft Property(string name, uint precision, uint scale, DefaultAttribute attribute)
+    private static MetadataValuePropertyDraft Property(string name, uint precision, uint scale, DefaultAttribute attribute, bool nullable = false)
         => new(name, new CsTypeDeclaration(typeof(decimal)), new MetadataColumnDraft(name)
-        { DbTypes = [new DatabaseColumnType(DatabaseType.MariaDB, "decimal", precision, scale)] })
-        { Attributes = [attribute] };
+        { Nullable = nullable, DbTypes = [new DatabaseColumnType(DatabaseType.MariaDB, "decimal", precision, scale)] })
+        { CsNullable = nullable, Attributes = [attribute] };
 }
