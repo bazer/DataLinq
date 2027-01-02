@@ -31,6 +31,7 @@ public class DefaultAttribute(object value) : Attribute
 
     public object Value { get; } = value ?? throw new ArgumentNullException(nameof(value));
     public string? CodeExpression { get; private set; }
+    internal string[] MemberAccessRoots { get; private set; } = [];
     public bool IsFrozen { get; private set; }
 
     [Obsolete(MetadataMutationGuard.PublicMutationObsoleteMessage)]
@@ -39,10 +40,11 @@ public class DefaultAttribute(object value) : Attribute
         return SetCodeExpressionCore(codeExpression);
     }
 
-    internal DefaultAttribute SetCodeExpressionCore(string? codeExpression)
+    internal DefaultAttribute SetCodeExpressionCore(string? codeExpression, string[]? memberAccessRoots = null)
     {
         MetadataMutationGuard.ThrowIfFrozen(IsFrozen, this);
         CodeExpression = codeExpression;
+        MemberAccessRoots = memberAccessRoots ?? [];
         return this;
     }
 

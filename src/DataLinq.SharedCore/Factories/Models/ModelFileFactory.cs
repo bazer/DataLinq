@@ -53,6 +53,30 @@ public class ModelFileFactory
         //    : $"I{database.CsTypeName}";
 
         var databaseNamespaceName = options.NamespaceName ?? database.CsType.Namespace;
+        var typeNames = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        HashSet<string> NamesIn(string? ns)
+        {
+            if (!typeNames.TryGetValue(ns ?? "", out var names))
+                typeNames[ns ?? ""] = names = new HashSet<string>(StringComparer.Ordinal);
+            return names;
+        }
+
+        NamesIn(databaseNamespaceName).Add(database.CsType.Name.TrimStart('@'));
+        foreach (var table in database.TableModels.Where(x => !x.IsStub))
+        {
+            var namespaceName = options.NamespaceName ?? table.Model.CsType.Namespace;
+            NamesIn(namespaceName).Add(table.Model.CsType.Name.TrimStart('@'));
+            foreach (var property in table.Model.ValueProperties.Values)
+            {
+                if (property.EnumProperty is not { DeclaredInClass: false } definition)
+                    continue;
+
+                // Shared enums stay in their source namespace when the model namespace is overridden.
+                var enumNamespace = definition.DeclaredInModelFile ? namespaceName : property.CsType.Namespace;
+                NamesIn(enumNamespace).Add(property.CsType.Name.TrimStart('@'));
+            }
+        }
+
         var databaseUsings = options.Usings
             .Where(name => name != databaseNamespaceName)
             .Concat(database.Usings?.Select(x => x.FullNamespaceName) ?? new List<string>())
@@ -65,7 +89,7 @@ public class ModelFileFactory
 
         yield return ($"{database.CsType.Name}.cs",
                 FileHeader(databaseNamespaceName, options.UseFileScopedNamespaces, databaseUsings)
-                .Concat(DatabaseFileContents(database, database.CsType.Name, options))
+                .Concat(DatabaseFileContents(database, database.CsType.Name, options, NamesIn(databaseNamespaceName)))
                 .Concat(FileFooter(options.UseFileScopedNamespaces))
                 .ToJoinedString("\n"));
 
@@ -95,7 +119,7 @@ public class ModelFileFactory
 
             var file =
                 FileHeader(namespaceName, options.UseFileScopedNamespaces, usings)
-                .Concat(ModelFileContents(table.Model, options, writtenEnums))
+                .Concat(ModelFileContents(table.Model, options, writtenEnums, NamesIn(namespaceName)))
                 .Concat(FileFooter(options.UseFileScopedNamespaces))
                 .ToJoinedString("\n");
 
@@ -117,8 +141,10 @@ public class ModelFileFactory
         return path;
     }
 
-    private IEnumerable<string> DatabaseFileContents(DatabaseDefinition database, string dbName, ModelFileFactoryOptions settings)
+    private IEnumerable<string> DatabaseFileContents(DatabaseDefinition database, string dbName, ModelFileFactoryOptions settings, HashSet<string> typeNames)
     {
+        var memberNames = new HashSet<string>(database.TableModels.Select(t => t.CsPropertyName.TrimStart('@')), StringComparer.Ordinal);
+        var enums = new AttributeEnums(typeNames, memberNames);
         var namespaceTab = options.UseFileScopedNamespaces ? "" : options.Tab;
         var tab = settings.Tab;
 
@@ -126,13 +152,13 @@ public class ModelFileFactory
             yield return $"{namespaceTab}[UseCache]";
 
         foreach (var limit in database.CacheLimits)
-            yield return $"{namespaceTab}[CacheLimit(CacheLimitType.{limit.limitType}, {limit.amount})]";
+            yield return $"{namespaceTab}[CacheLimit({enums.Format(limit.limitType)}, {limit.amount})]";
 
         foreach (var cleanup in database.CacheCleanup)
-            yield return $"{namespaceTab}[CacheCleanup(CacheCleanupType.{cleanup.cleanupType}, {cleanup.amount})]";
+            yield return $"{namespaceTab}[CacheCleanup({enums.Format(cleanup.cleanupType)}, {cleanup.amount})]";
 
         foreach (var indexCache in database.IndexCache)
-            yield return $"{namespaceTab}{FormatIndexCacheAttribute(indexCache)}";
+            yield return $"{namespaceTab}{FormatIndexCacheAttribute(indexCache, enums)}";
 
         yield return $"{namespaceTab}[Database({FormatStringLiteral(database.Name)})]";
         yield return $"{namespaceTab}public partial class {dbName}(IDataLinqReadSource readSource) : IDatabaseModel<{dbName}>";
@@ -148,7 +174,7 @@ public class ModelFileFactory
         yield return namespaceTab + "}";
     }
 
-    private IEnumerable<string> ModelFileContents(ModelDefinition model, ModelFileFactoryOptions options, HashSet<string> namespaceEnums)
+    private IEnumerable<string> ModelFileContents(ModelDefinition model, ModelFileFactoryOptions options, HashSet<string> namespaceEnums, HashSet<string> typeNames)
     {
         var valueProps = OrderValueProperties(model, options.ModelLayout);
         var relationProps = OrderRelationProperties(model);
@@ -160,7 +186,7 @@ public class ModelFileFactory
             foreach (var row in WriteInterface(model.ModelInstanceInterface.Value))
                 yield return row;
 
-        foreach (var row in WriteClass(model, options, valueProps, relationProps))
+        foreach (var row in WriteClass(model, options, valueProps, relationProps, typeNames))
             yield return row;
     }
 
@@ -229,18 +255,24 @@ public class ModelFileFactory
         yield return "";
     }
 
-    private IEnumerable<string> WriteClass(ModelDefinition model, ModelFileFactoryOptions options, List<ValueProperty> valueProps, List<RelationProperty> relationProps)
+    private IEnumerable<string> WriteClass(ModelDefinition model, ModelFileFactoryOptions options, List<ValueProperty> valueProps, List<RelationProperty> relationProps, HashSet<string> typeNames)
     {
         var table = model.Table;
+        // Class attributes can also bind to members declared later in the class.
+        var memberNames = new HashSet<string>(StringComparer.Ordinal);
+        var nestedEnums = WriteEnums(valueProps, memberNames, declaredInClass: true).ToArray();
+        memberNames.UnionWith(valueProps.Select(p => p.PropertyName.TrimStart('@')));
+        memberNames.UnionWith(relationProps.Select(p => p.PropertyName.TrimStart('@')));
+        var enums = new AttributeEnums(typeNames, memberNames);
 
         foreach (var row in FormatSummaryXmlDocs(GetDocumentationComment(model.Attributes), namespaceTab))
             yield return row;
 
         foreach (var comment in model.Attributes.OfType<CommentAttribute>())
-            yield return $"{namespaceTab}{FormatCommentAttribute(comment)}";
+            yield return $"{namespaceTab}{FormatCommentAttribute(comment, enums)}";
 
         foreach (var check in model.Attributes.OfType<CheckAttribute>())
-            yield return $"{namespaceTab}{FormatCheckAttribute(check)}";
+            yield return $"{namespaceTab}{FormatCheckAttribute(check, enums)}";
 
         if (table.explicitUseCache.HasValue)
             yield return table.explicitUseCache.Value
@@ -248,10 +280,10 @@ public class ModelFileFactory
                 : $"{namespaceTab}[UseCache(false)]";
 
         foreach (var limit in table.CacheLimits)
-            yield return $"{namespaceTab}[CacheLimit(CacheLimitType.{limit.limitType}, {limit.amount})]";
+            yield return $"{namespaceTab}[CacheLimit({enums.Format(limit.limitType)}, {limit.amount})]";
 
         foreach (var indexCache in table.IndexCache)
-            yield return $"{namespaceTab}{FormatIndexCacheAttribute(indexCache)}";
+            yield return $"{namespaceTab}{FormatIndexCacheAttribute(indexCache, enums)}";
 
         if (table is ViewDefinition view)
         {
@@ -271,7 +303,7 @@ public class ModelFileFactory
             .OrderBy(x => x.Name, StringComparer.Ordinal))
         {
             var columns = index.Columns.Select(x => FormatStringLiteral(x.DbName)).ToJoinedString(", ");
-            yield return $"{namespaceTab}[Index({FormatStringLiteral(index.Name)}, IndexCharacteristic.{index.Characteristic}, IndexType.{index.Type}, {columns})]";
+            yield return $"{namespaceTab}[Index({FormatStringLiteral(index.Name)}, {enums.Format(index.Characteristic)}, {enums.Format(index.Type)}, {columns})]";
         }
 
         if (model.ModelInstanceInterface != null)
@@ -288,7 +320,7 @@ public class ModelFileFactory
 
         yield return namespaceTab + "{";
 
-        foreach (var row in WriteEnums(valueProps, new HashSet<string>(StringComparer.Ordinal), declaredInClass: true))
+        foreach (var row in nestedEnums)
             yield return tab + row;
 
         var unwrittenRelations = new HashSet<RelationProperty>(relationProps);
@@ -305,7 +337,7 @@ public class ModelFileFactory
 
         foreach (var valueProperty in valueProps)
         {
-            foreach (var row in WriteValueProperty(valueProperty))
+            foreach (var row in WriteValueProperty(valueProperty, enums))
                 yield return row;
 
             if (options.ModelLayout.RelationPlacement != DataLinqModelRelationPlacement.WithForeignKey)
@@ -333,7 +365,15 @@ public class ModelFileFactory
         yield return namespaceTab + "}";
     }
 
-    private IEnumerable<string> WriteValueProperty(ValueProperty valueProperty)
+    private readonly struct AttributeEnums(HashSet<string> typeNames, HashSet<string> memberNames)
+    {
+        public string Format<T>(T value) where T : struct, Enum =>
+            typeNames.Contains(typeof(T).Name) || memberNames.Contains(typeof(T).Name)
+                ? $"global::{typeof(T).FullName}.{value}"
+                : $"{typeof(T).Name}.{value}";
+    }
+
+    private IEnumerable<string> WriteValueProperty(ValueProperty valueProperty, AttributeEnums enums)
     {
         var c = valueProperty.Column;
         var unresolvedGuidStorageProviders = new HashSet<DatabaseType>(
@@ -351,14 +391,14 @@ public class ModelFileFactory
         }
 
         foreach (var comment in valueProperty.Attributes.OfType<CommentAttribute>())
-            yield return $"{namespaceTab}{tab}{FormatCommentAttribute(comment)}";
+            yield return $"{namespaceTab}{tab}{FormatCommentAttribute(comment, enums)}";
 
         if (c.PrimaryKey)
             yield return $"{namespaceTab}{tab}[PrimaryKey]";
 
         foreach (var index in c.ColumnIndices.Where(x => x.Characteristic != IndexCharacteristic.PrimaryKey && x.Characteristic != IndexCharacteristic.ForeignKey && x.Characteristic != IndexCharacteristic.VirtualDataLinq && x.Columns.Count == 1))
         {
-            yield return $"{namespaceTab}{tab}[Index({FormatStringLiteral(index.Name)}, IndexCharacteristic.{index.Characteristic}, IndexType.{index.Type})]";
+            yield return $"{namespaceTab}{tab}[Index({FormatStringLiteral(index.Name)}, {enums.Format(index.Characteristic)}, {enums.Format(index.Type)})]";
         }
 
         foreach (var index in c.ColumnIndices)
@@ -380,8 +420,8 @@ public class ModelFileFactory
                 if (relationPart.Relation.OnUpdate != ReferentialAction.Unspecified ||
                     relationPart.Relation.OnDelete != ReferentialAction.Unspecified)
                 {
-                    foreignKeyArguments.Add($"ReferentialAction.{relationPart.Relation.OnUpdate}");
-                    foreignKeyArguments.Add($"ReferentialAction.{relationPart.Relation.OnDelete}");
+                    foreignKeyArguments.Add(enums.Format(relationPart.Relation.OnUpdate));
+                    foreignKeyArguments.Add(enums.Format(relationPart.Relation.OnDelete));
                 }
 
                 yield return $"{namespaceTab}{tab}[ForeignKey({foreignKeyArguments.ToJoinedString(", ")})]";
@@ -396,6 +436,7 @@ public class ModelFileFactory
 
         foreach (var dbType in c.DbTypes.OrderBy(x => x.DatabaseType))
         {
+            var providerName = enums.Format(dbType.DatabaseType);
             var isNativeMariaDbUuid = dbType.DatabaseType == DatabaseType.MariaDB &&
                 string.Equals(dbType.Name, "uuid", StringComparison.OrdinalIgnoreCase);
             var length = isNativeMariaDbUuid ? null : dbType.Length;
@@ -403,17 +444,17 @@ public class ModelFileFactory
             var signed = isNativeMariaDbUuid ? null : dbType.Signed;
 
             if (signed.HasValue && decimals.HasValue && length.HasValue)
-                yield return $"{namespaceTab}{tab}[Type(DatabaseType.{dbType.DatabaseType}, {FormatStringLiteral(dbType.Name)}, {length}, {decimals}, {(signed.Value ? "true" : "false")})]";
+                yield return $"{namespaceTab}{tab}[Type({providerName}, {FormatStringLiteral(dbType.Name)}, {length}, {decimals}, {(signed.Value ? "true" : "false")})]";
             else if (signed.HasValue && length.HasValue)
-                yield return $"{namespaceTab}{tab}[Type(DatabaseType.{dbType.DatabaseType}, {FormatStringLiteral(dbType.Name)}, {length}, {(signed.Value ? "true" : "false")})]";
+                yield return $"{namespaceTab}{tab}[Type({providerName}, {FormatStringLiteral(dbType.Name)}, {length}, {(signed.Value ? "true" : "false")})]";
             else if (signed.HasValue && !length.HasValue)
-                yield return $"{namespaceTab}{tab}[Type(DatabaseType.{dbType.DatabaseType}, {FormatStringLiteral(dbType.Name)}, {(signed.Value ? "true" : "false")})]";
+                yield return $"{namespaceTab}{tab}[Type({providerName}, {FormatStringLiteral(dbType.Name)}, {(signed.Value ? "true" : "false")})]";
             else if (length.HasValue && decimals.HasValue)
-                yield return $"{namespaceTab}{tab}[Type(DatabaseType.{dbType.DatabaseType}, {FormatStringLiteral(dbType.Name)}, {length}, {decimals})]";
+                yield return $"{namespaceTab}{tab}[Type({providerName}, {FormatStringLiteral(dbType.Name)}, {length}, {decimals})]";
             else if (length.HasValue)
-                yield return $"{namespaceTab}{tab}[Type(DatabaseType.{dbType.DatabaseType}, {FormatStringLiteral(dbType.Name)}, {length})]";
+                yield return $"{namespaceTab}{tab}[Type({providerName}, {FormatStringLiteral(dbType.Name)}, {length})]";
             else
-                yield return $"{namespaceTab}{tab}[Type(DatabaseType.{dbType.DatabaseType}, {FormatStringLiteral(dbType.Name)})]";
+                yield return $"{namespaceTab}{tab}[Type({providerName}, {FormatStringLiteral(dbType.Name)})]";
         }
 
         foreach (var guidStorage in valueProperty.Attributes
@@ -421,12 +462,12 @@ public class ModelFileFactory
             .OrderBy(x => x.DatabaseType))
         {
             yield return guidStorage.DatabaseType == DatabaseType.Default
-                ? $"{namespaceTab}{tab}[GuidStorage(GuidStorageFormat.{guidStorage.Format})]"
-                : $"{namespaceTab}{tab}[GuidStorage(DatabaseType.{guidStorage.DatabaseType}, GuidStorageFormat.{guidStorage.Format})]";
+                ? $"{namespaceTab}{tab}[GuidStorage({enums.Format(guidStorage.Format)})]"
+                : $"{namespaceTab}{tab}[GuidStorage({enums.Format(guidStorage.DatabaseType)}, {enums.Format(guidStorage.Format)})]";
         }
 
         foreach (var provider in unresolvedGuidStorageProviders.OrderBy(static x => x))
-            yield return $"{namespaceTab}{tab}[GuidStorageUnresolved(DatabaseType.{provider})]";
+            yield return $"{namespaceTab}{tab}[GuidStorageUnresolved({enums.Format(provider)})]";
 
         if (valueProperty.HasDefaultValue())
         {
@@ -434,9 +475,9 @@ public class ModelFileFactory
             if (defaultAttr is DefaultCurrentTimestampAttribute)
                 yield return $"{namespaceTab}{tab}[DefaultCurrentTimestamp]";
             else if (defaultAttr is DefaultNewUUIDAttribute defaultNewUuid)
-                yield return $"{namespaceTab}{tab}[DefaultNewUUID(UUIDVersion.{defaultNewUuid.Version})]";
+                yield return $"{namespaceTab}{tab}[DefaultNewUUID({enums.Format(defaultNewUuid.Version)})]";
             else if (defaultAttr is DefaultSqlAttribute defaultSql)
-                yield return $"{namespaceTab}{tab}[DefaultSql(DatabaseType.{defaultSql.DatabaseType}, {SymbolDisplay.FormatLiteral(defaultSql.Expression, quote: true)})]";
+                yield return $"{namespaceTab}{tab}[DefaultSql({enums.Format(defaultSql.DatabaseType)}, {SymbolDisplay.FormatLiteral(defaultSql.Expression, quote: true)})]";
             else if (defaultAttr?.Value is DateTime or DateTimeOffset or TimeSpan)
             {
                 if (defaultAttr.CodeExpression is not null ||
@@ -531,29 +572,29 @@ public class ModelFileFactory
         }
     }
 
-    private static string FormatCommentAttribute(CommentAttribute comment)
+    private static string FormatCommentAttribute(CommentAttribute comment, AttributeEnums enums)
     {
         var text = SymbolDisplay.FormatLiteral(comment.Text, quote: true);
 
         return comment.DatabaseType == DatabaseType.Default
             ? $"[Comment({text})]"
-            : $"[Comment(DatabaseType.{comment.DatabaseType}, {text})]";
+            : $"[Comment({enums.Format(comment.DatabaseType)}, {text})]";
     }
 
-    private static string FormatCheckAttribute(CheckAttribute check)
+    private static string FormatCheckAttribute(CheckAttribute check, AttributeEnums enums)
     {
         var name = SymbolDisplay.FormatLiteral(check.Name, quote: true);
         var expression = SymbolDisplay.FormatLiteral(check.Expression, quote: true);
 
         return check.DatabaseType == DatabaseType.Default
             ? $"[Check({name}, {expression})]"
-            : $"[Check(DatabaseType.{check.DatabaseType}, {name}, {expression})]";
+            : $"[Check({enums.Format(check.DatabaseType)}, {name}, {expression})]";
     }
 
-    private static string FormatIndexCacheAttribute((IndexCacheType indexCacheType, int? amount) indexCache) =>
+    private static string FormatIndexCacheAttribute((IndexCacheType indexCacheType, int? amount) indexCache, AttributeEnums enums) =>
         indexCache.amount.HasValue
-            ? $"[IndexCache(IndexCacheType.{indexCache.indexCacheType}, {indexCache.amount.Value})]"
-            : $"[IndexCache(IndexCacheType.{indexCache.indexCacheType})]";
+            ? $"[IndexCache({enums.Format(indexCache.indexCacheType)}, {indexCache.amount.Value})]"
+            : $"[IndexCache({enums.Format(indexCache.indexCacheType)})]";
 
     private static string FormatStringLiteral(string value) =>
         SymbolDisplay.FormatLiteral(value, quote: true);

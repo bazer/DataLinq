@@ -1271,9 +1271,13 @@ public class GeneratorFileFactory
             yield return $"";
         }
 
+        var nestedEnums = new HashSet<string>(valueProps
+            .Where(p => p.EnumProperty is { DeclaredInModelFile: true, DeclaredInClass: true })
+            .Select(p => p.CsType.Name), StringComparer.Ordinal);
         foreach (var relationProperty in relationProps)
         {
             var target = GetRelatedModelTypeName(relationProperty);
+            var hidingModifier = nestedEnums.Contains("_" + relationProperty.PropertyName) ? "new " : "";
 
             if (relationProperty.RelationPart.Type == RelationPartType.ForeignKey)
             {
@@ -1285,7 +1289,7 @@ public class GeneratorFileFactory
                     ? ""
                     : $" ?? throw new global::System.InvalidOperationException({missingMessage})";
 
-                yield return $"{namespaceTab}{tab}private IImmutableForeignKey<{target}>{GetUseNullableReferenceTypes()} _{relationProperty.PropertyName};";
+                yield return $"{namespaceTab}{tab}private {hidingModifier}IImmutableForeignKey<{target}>{GetUseNullableReferenceTypes()} _{relationProperty.PropertyName};";
                 yield return $"{namespaceTab}{tab}public override {target}{nullableChar} {relationProperty.PropertyName} => (_{relationProperty.PropertyName} ??= {GetImmutableForeignKeyExpression(relationProperty, target)}).Value{expressionSuffix};";
                 yield return $"{namespaceTab}{tab}public override async global::System.Threading.Tasks.ValueTask<{target}{nullableChar}> {relationProperty.PropertyName}Async(global::System.Threading.CancellationToken cancellationToken = default)";
                 yield return $"{namespaceTab}{tab}{{";
@@ -1297,7 +1301,7 @@ public class GeneratorFileFactory
             }
             else
             {
-                yield return $"{namespaceTab}{tab}private IImmutableRelation<{target}>{GetUseNullableReferenceTypes()} _{relationProperty.PropertyName};";
+                yield return $"{namespaceTab}{tab}private {hidingModifier}IImmutableRelation<{target}>{GetUseNullableReferenceTypes()} _{relationProperty.PropertyName};";
                 yield return $"{namespaceTab}{tab}public override IImmutableRelation<{target}> {relationProperty.PropertyName} => _{relationProperty.PropertyName} ??= {GetImmutableRelationExpression(relationProperty, target)};";
             }
 

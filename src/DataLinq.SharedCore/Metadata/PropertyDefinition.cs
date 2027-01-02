@@ -275,15 +275,46 @@ public class ValueProperty : PropertyDefinition
         return FormatDefaultValueForPropertyType(defaultAttr.Value);
     }
 
+    internal string[] GetEnumDefaultMemberAccessRoots()
+    {
+        if (EnumProperty is not { } enumProperty || GetDefaultAttribute() is not { } attribute ||
+            attribute is DefaultCurrentTimestampAttribute or DefaultNewUUIDAttribute or DefaultSqlAttribute)
+            return [];
+
+        if (!string.IsNullOrWhiteSpace(attribute.CodeExpression))
+            return attribute.MemberAccessRoots;
+
+        // A nested enum is qualified by the already reserved model name. An
+        // unnamed numeric value emits a cast, which only looks up a type.
+        if (enumProperty.DeclaredInClass || attribute.Value is DateTime or not IConvertible)
+            return [];
+
+        try
+        {
+            return ResolveEnumDefault(attribute.Value).memberName is null ? [] : [CsType.Name];
+        }
+        catch (Exception ex) when (ex is FormatException or InvalidCastException or OverflowException)
+        {
+            // Leave invalid defaults to normal default validation and formatting.
+            return [];
+        }
+    }
+
+    private (int numericValue, string? memberName) ResolveEnumDefault(object value)
+    {
+        var numericValue = Convert.ToInt32(value, CultureInfo.InvariantCulture);
+        var member = EnumProperty!.Value.CsValuesOrDbValues.FirstOrDefault(x => x.value == numericValue);
+        return (numericValue, member.name);
+    }
+
     private string FormatEnumDefaultValue(object value)
     {
         var enumProperty = EnumProperty!.Value;
         var enumTypeName = $"{(enumProperty.DeclaredInClass ? $"{Model.CsType.Name}." : "")}{CsType.Name}";
-        var numericValue = Convert.ToInt32(value, CultureInfo.InvariantCulture);
-        var enumMember = enumProperty.CsValuesOrDbValues.FirstOrDefault(x => x.value == numericValue);
+        var (numericValue, memberName) = ResolveEnumDefault(value);
 
-        if (enumMember.name != null)
-            return $"{enumTypeName}.{enumMember.name}";
+        if (memberName != null)
+            return $"{enumTypeName}.{memberName}";
 
         return $"({enumTypeName}){numericValue.ToString(CultureInfo.InvariantCulture)}";
     }
@@ -364,6 +395,14 @@ internal sealed record RelationNameConflict(string Member, string Kind)
             return $"the generated method '{Member}'";
         if (Member == "_" + propertyName)
             return $"the generated backing field '{Member}'";
+        if (Member == "get_" + propertyName)
+            return $"the generated getter '{Member}'";
+        if (Member == "set_" + propertyName)
+            return $"the reserved setter name '{Member}'";
+        if (Member.StartsWith("get_", StringComparison.Ordinal))
+            return $"the generated relation handle getter '{Member}'";
+        if (Member.StartsWith("set_", StringComparison.Ordinal))
+            return $"the generated relation handle setter '{Member}'";
         return $"the generated relation handle '{Member}'";
     }
 }

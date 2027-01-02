@@ -44,6 +44,13 @@ public class RelationNameGenerationTests : GeneratorTestBase
     }
 
     [Test]
+    [Arguments("get_Parent", "ParentId", null, "ParentRelation")]
+    [Arguments("get_DataLinqRelation_Parent", "ParentId", null, "ParentRelation")]
+    [Arguments("set_DataLinqRelation_Parent", "ParentId", null, "ParentRelation")]
+    [Arguments("Node", "ParentId", "get_Parent", "ParentRelation")]
+    [Arguments("Node", "ParentId", "set_Parent", "ParentRelation")]
+    [Arguments("Node", "ParentId", "get_DataLinqRelation_Parent", "ParentRelation")]
+    [Arguments("Node", "ParentId", "set_DataLinqRelation_Parent", "ParentRelation")]
     [Arguments("ParentAsync", "ParentId", null, "ParentRelation")]
     [Arguments("Node", "ImmutableNodeId", null, "ImmutableNodeRelation")]
     [Arguments("Node", "NodeId", "NodeRelationAsync", "NodeRelation2")]
@@ -72,9 +79,12 @@ public class RelationNameGenerationTests : GeneratorTestBase
     }
 
     [Test]
-    public async Task BackingFieldInImmutableClassCanMatchBaseClassName()
+    [Arguments("_Parent")]
+    [Arguments("set_Parent")]
+    [Arguments("get_ParentAsync")]
+    public async Task SelfReference_AllowsModelNamesThatDoNotMatchEmittedMembers(string modelName)
     {
-        var draft = SelfReferenceDraft("_Parent", false, false, foreignKeyName: "ParentId");
+        var draft = SelfReferenceDraft(modelName, false, false, foreignKeyName: "ParentId");
         var database = new MetadataDefinitionFactory().BuildProviderMetadata(draft).ValueOrException();
         await Assert.That(database.TableModels.Single().Model.RelationProperties.Keys).Contains("Parent");
         await AssertCompiles(database);

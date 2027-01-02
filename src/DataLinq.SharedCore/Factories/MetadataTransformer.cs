@@ -13,6 +13,7 @@ public struct MetadataTransformerOptions
 {
     public bool RemoveInterfacePrefix { get; set; } = true;
     public bool UpdateConstraintNames { get; set; } = true;
+    internal Func<string, bool>? IsSyntheticConstraintName { get; set; } = null;
     public bool OverwritePropertyTypes { get; set; } = false;
 
     public MetadataTransformerOptions(bool removeInterfacePrefix = true, bool updateConstraintNames = true, bool overwritePropertyTypes = false)
@@ -363,9 +364,9 @@ public class MetadataTransformer
             // RELATION EXISTS IN BOTH: Merge them.
             if (relationMatches.TryGetValue(destRelation, out var srcRelation))
             {
-                // Decide which constraint name to use based on the option
-                var constraintName = options.UpdateConstraintNames
-                    ? srcRelation.RelationPart.Relation.ConstraintName
+                var sourceName = srcRelation.RelationPart.Relation.ConstraintName;
+                var constraintName = options.UpdateConstraintNames && options.IsSyntheticConstraintName?.Invoke(sourceName) != true
+                    ? sourceName
                     : destRelation.RelationPart.Relation.ConstraintName;
 
                 // Keep one relation graph shared by its indexed parts and navigation
@@ -427,7 +428,7 @@ public class MetadataTransformer
         {
             if (relation.PreferredGeneratedName is not null)
                 continue;
-            if (names.Conflict(relation.PropertyName, relation.RelationPart.Type) is { } conflict)
+            if (names.Conflict(relation.PropertyName, relation.RelationPart.Type, preserving: true) is { } conflict)
             {
                 var reason = conflict.Member == relation.PropertyName && conflict.Kind is "value property" or "relation property"
                     ? $"Regeneration would create duplicate property '{relation.PropertyName}' on model '{model.CsType.Name}'."

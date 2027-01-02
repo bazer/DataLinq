@@ -202,6 +202,12 @@ public class ModelGenerator : Generator
                     removeInterfacePrefix: db.RemoveInterfacePrefix,
                     overwritePropertyTypes: this.options.OverwritePropertyTypes
                 );
+                // SQLite can reassign pragma_foreign_key_list IDs when a foreign key is added.
+                // Keep explicit model names, but take generated IDs from the current catalog.
+                if (connection.Type == DatabaseType.SQLite)
+                    transformerOptions.IsSyntheticConstraintName = static name =>
+                        int.TryParse(name, out var id) && id >= 0 && name == id.ToString();
+
                 var transformer = new MetadataTransformer(transformerOptions);
                 if (!transformer.TryTransformDatabaseSnapshot(srcMetadata, dbMetadata).TryUnwrap(out dbMetadata, out var mergeFailure))
                     return mergeFailure;
