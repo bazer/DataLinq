@@ -88,8 +88,10 @@ public class State : IDisposable
 
     private void RetireMetrics(DatabaseCache cache)
     {
-        // A failed cleanup still closes the cache. A rejected disposal leaves it usable.
-        if (cache.IsDisposed && ReferenceEquals(Database.State, this))
+        // Once cache cleanup starts it cannot be rolled back, even if a notification
+        // closes the provider while the cache is still disposing. Validation alone
+        // leaves the cache usable and must preserve the registration.
+        if (cache.DisposalStarted && ReferenceEquals(Database.State, this))
             DataLinqMetrics.Unregister(Database);
     }
 

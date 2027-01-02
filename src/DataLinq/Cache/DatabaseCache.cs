@@ -446,7 +446,7 @@ public class DatabaseCache : IDisposable
 
     internal ValueTask DisposeAsyncCore() => GetDisposal().DisposeAsync();
 
-    internal bool IsDisposed => disposal?.IsDisposed == true;
+    internal bool DisposalStarted => disposal?.HasStarted == true;
 
     internal void ValidateDisposal() => CleanupScheduler?.ValidateStop();
 

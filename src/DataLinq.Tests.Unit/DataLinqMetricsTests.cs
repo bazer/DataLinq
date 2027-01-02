@@ -19,6 +19,42 @@ public class DataLinqMetricsTests
     [Test, NotInParallel]
     [Arguments(false)]
     [Arguments(true)]
+    public async Task Disposal_FromCacheNotificationRetiresProviderEvenWhenCacheCleanupIsInProgress(bool asynchronous)
+    {
+        using var database = new SQLiteDatabase<EmployeesDb>("Data Source=:memory:");
+        var provider = database.Provider;
+        var cache = provider.State.Cache;
+        Task? pending = null;
+        var notification = new DisposalNotification(() =>
+        {
+            if (asynchronous) pending = database.DisposeAsync().AsTask();
+            else database.Dispose();
+        });
+        cache.TableCaches.Values.First().SubscribeToChanges(notification);
+        DataLinqMetrics.RecordEntityQueryExecution(provider);
+
+        if (asynchronous)
+        {
+            await cache.DisposeAsyncCore();
+            await Assert.That(async () => await pending!).Throws<InvalidOperationException>();
+        }
+        else
+            await Assert.That(cache.Dispose).Throws<InvalidOperationException>();
+
+        GC.KeepAlive(notification);
+        database.Dispose();
+        await Assert.That(DataLinqMetrics.RegisteredTableCount(provider)).IsNull();
+        await Assert.That(DataLinqMetrics.Snapshot().Providers.Any(p => p.ProviderInstanceId == provider.TelemetryInstanceId)).IsFalse();
+    }
+
+    private sealed class DisposalNotification(Action dispose) : ICacheNotification
+    {
+        public void Clear() => dispose();
+    }
+
+    [Test, NotInParallel]
+    [Arguments(false)]
+    [Arguments(true)]
     public async Task Disposal_RemovesIdleDatabaseAndFixtureRegistrations(bool asynchronous)
     {
         for (var i = 0; i < 32; i++)
@@ -127,6 +163,7 @@ public class DataLinqMetricsTests
         DataLinqMetrics.Reset();
 
         await Assert.That(DataLinqMetrics.Snapshot().Providers.Length).IsEqualTo(0);
+        GC.KeepAlive(provider);
     }
 
     [Test]
@@ -242,6 +279,8 @@ public class DataLinqMetricsTests
             duration: TimeSpan.FromMilliseconds(5));
 
         var snapshot = DataLinqMetrics.Snapshot();
+        GC.KeepAlive(providerA);
+        GC.KeepAlive(providerB);
 
         await Assert.That(snapshot.Providers.Length).IsEqualTo(2);
 

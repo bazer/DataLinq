@@ -40,10 +40,11 @@ internal sealed class OwnedRootDisposal(Func<RootCleanupStep[]> capture, string?
     private readonly Func<RootCleanupStep[]> capture = capture ?? throw new ArgumentNullException(nameof(capture));
     private int state; // 0 usable, 1 disposing, 2 disposed (including failed cleanup).
 
+    internal bool HasStarted => Volatile.Read(ref state) != 0;
     internal bool IsDisposed => Volatile.Read(ref state) == 2;
     internal void EnsureUsable()
     {
-        if (Volatile.Read(ref state) != 0) throw new ObjectDisposedException(nameof(OwnedRootDisposal));
+        if (HasStarted) throw new ObjectDisposedException(nameof(OwnedRootDisposal));
     }
 
     private RootCleanupStep[]? Begin(bool asynchronous)
