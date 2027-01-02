@@ -23,7 +23,7 @@ public sealed class ApiCompatibilityReleasePolicyTests
         foreach (var id in policy.BaselinePackageIds)
             baseline.WritePackage(id, version: version);
         foreach (var id in policy.CandidatePackageIds)
-            candidate.WritePackage(id, version: "0.10.0-preview.1");
+            candidate.WritePackage(id, version: "0.10.0-preview.1", legacy: memoryIsNew);
         var root = Path.GetDirectoryName(candidate.PackageDirectory)!;
         var lockPath = Path.Combine(root, "test-infra", "api-compatibility", $"v{version}-packages.json");
         Directory.CreateDirectory(Path.GetDirectoryName(lockPath)!);
@@ -56,6 +56,11 @@ public sealed class ApiCompatibilityReleasePolicyTests
         await Assert.That(report.Invocation.ReleasePolicy).IsEqualTo(memoryIsNew ? "v0.9" : "v0.10");
         await Assert.That(report.SchemaVersion).IsEqualTo(policy.ReportSchemaVersion);
         await Assert.That(report.BaselinePackages!.Packages.Count).IsEqualTo(memoryIsNew ? 5 : 6);
+        string[] frameworks = memoryIsNew ? ["net8.0", "net9.0", "net10.0"] : ["net10.0", "net11.0"];
+        await Assert.That(report.CandidatePackages!.Packages.All(package =>
+            package.PrimaryAssets.Select(asset => asset.TargetFramework).SequenceEqual(frameworks))).IsTrue();
+        await Assert.That(report.Comparisons.Count(comparison =>
+            comparison.Kind == ApiCompatibilityComparisonKind.ToolAssemblyBaseline)).IsEqualTo(frameworks.Length);
         await Assert.That(memoryComparison.Kind).IsEqualTo(memoryIsNew
             ? ApiCompatibilityComparisonKind.NewPackage : ApiCompatibilityComparisonKind.PackageBaseline);
         await Assert.That(report.Findings.Any(finding => finding.PackageId == "DataLinq.Memory" &&
@@ -87,7 +92,7 @@ public sealed class ApiCompatibilityReleasePolicyTests
             string workingDirectory, IReadOnlyDictionary<string, string?> environmentVariables)
         {
             if (arguments.Contains("--version"))
-                return new ExternalCommandResult(0, "10.0.400", "");
+                return new ExternalCommandResult(0, "11.0.101", "");
             var args = arguments.ToList();
             if (args.Contains("--baseline-package") &&
                 args.Any(argument => argument.EndsWith("DataLinq.Memory.0.10.0-preview.1.nupkg", StringComparison.Ordinal)))

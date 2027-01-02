@@ -515,14 +515,20 @@ public sealed class PackageInspector
             if (package.IsExpectedPackage)
                 AddMetadataFindings(package, findings);
 
-            if (package.Id.Equals(PackageInspectionPolicy.CorePackageId, StringComparison.OrdinalIgnoreCase) &&
-                !package.Assets.AnalyzerFiles.Any(static file => file.Equals("analyzers/dotnet/cs/DataLinq.Generators.dll", StringComparison.OrdinalIgnoreCase)))
+            if (package.Id.Equals(PackageInspectionPolicy.CorePackageId, StringComparison.OrdinalIgnoreCase))
             {
-                findings.Add(new PackageInspectionFinding(
-                    PackageInspectionFindingKind.MissingAnalyzerAsset,
-                    package.Id,
-                    null,
-                    "DataLinq package does not contain the generated model source generator under analyzers/dotnet/cs."));
+                foreach (var name in new[] { "DataLinq.Generators.dll", "DataLinq.Generators.deps.json", "ThrowAway.dll" })
+                {
+                    var path = $"analyzers/dotnet/cs/{name}";
+                    if (package.Assets.AnalyzerFiles.Count(file => file.Equals(path, StringComparison.Ordinal)) != 1)
+                    {
+                        findings.Add(new PackageInspectionFinding(
+                            PackageInspectionFindingKind.MissingAnalyzerAsset,
+                            package.Id,
+                            null,
+                            $"Expected exactly one copy of '{path}' in the DataLinq package."));
+                    }
+                }
             }
 
             if (package.Id.Equals(PackageInspectionPolicy.MemoryPackageId, StringComparison.OrdinalIgnoreCase))
@@ -1126,7 +1132,7 @@ public sealed class PackageInspector
                 PackageInspectionFindingKind.UnexpectedDependencyGroup,
                 package.Id,
                 group.TargetFramework,
-                "DataLinq.Memory contains an unsupported dependency group; only net8.0, net9.0, and net10.0 are allowed."));
+                $"DataLinq.Memory contains an unsupported dependency group; expected {string.Join(", ", PackageInspectionPolicy.MemoryTargetFrameworks)}."));
 
             foreach (var dependency in group.Dependencies.Where(static dependency => IsMemoryBannedDependency(dependency.Id)))
                 AddBannedMemoryDependencyFinding(package, group, dependency, findings);

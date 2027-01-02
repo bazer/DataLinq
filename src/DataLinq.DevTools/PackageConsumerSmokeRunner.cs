@@ -14,7 +14,7 @@ namespace DataLinq.DevTools;
 
 public sealed class PackageConsumerSmokeRunner
 {
-    public const string SchemaVersion = "v0.9.package-consumer-smoke-report.v2";
+    public const string SchemaVersion = "v0.10.package-consumer-smoke-report.v1";
     private const string ExecutionSchemaVersion = "v0.9.package-consumer-execution.v1";
     private const string FixtureRelativePath = "test-infra/package-consumer";
     private const string ProjectName = "DataLinq.PackageConsumer";
@@ -31,7 +31,7 @@ public sealed class PackageConsumerSmokeRunner
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["OutputType"] = "Exe",
-            ["TargetFrameworks"] = "net8.0;net9.0;net10.0",
+            ["TargetFrameworks"] = string.Join(";", PackageInspectionPolicy.PublicTargetFrameworks),
             ["ImplicitUsings"] = "enable",
             ["Nullable"] = "enable",
             ["TreatWarningsAsErrors"] = "true",
@@ -49,12 +49,7 @@ public sealed class PackageConsumerSmokeRunner
         "DataLinq.Testing"
     ];
 
-    private static readonly string[] RequiredTargetFrameworks =
-    [
-        "net8.0",
-        "net9.0",
-        "net10.0"
-    ];
+    private static IReadOnlyList<string> RequiredTargetFrameworks => PackageInspectionPolicy.PublicTargetFrameworks;
 
     private static readonly string[] ClearedInheritedEnvironmentVariables =
     [
@@ -149,7 +144,7 @@ public sealed class PackageConsumerSmokeRunner
         var candidates = new List<PackageConsumerCandidatePackage>();
         var commands = new List<PackageConsumerCommandReport>();
         var resolvedPackages = new List<PackageConsumerResolvedPackage>();
-        PackageConsumerExecutionReport? execution = null;
+        var executions = new List<PackageConsumerExecutionReport>();
         var generatedSource = new PackageConsumerGeneratedSourceReport(false, false, []);
 
         ValidatePathBoundaries(fixtureDirectory, packageDirectory, reportDirectory);
@@ -271,27 +266,29 @@ public sealed class PackageConsumerSmokeRunner
                             "Generated C# output did not contain both MutablePackageConsumerRow and PackageConsumerDatabase for every required target framework.");
                     }
 
-                    if (successfulBuilds.Contains("net10.0"))
+                    foreach (var targetFramework in RequiredTargetFrameworks.Where(successfulBuilds.Contains))
                     {
-                        var executableDll = FindExecutableDll(buildDirectory);
+                        var executableDll = FindExecutableDll(buildDirectory, targetFramework);
                         if (executableDll is null)
                         {
-                            AddError(findings, "net10-executable-missing", "Could not locate the built net10.0 consumer DLL.");
+                            AddError(findings, $"{targetFramework}-executable-missing", $"Could not locate the built {targetFramework} consumer DLL.");
                         }
                         else
                         {
                             var run = commandRunner.Execute(
                                 DotnetCommandType.Exec,
                                 [executableDll],
-                                "package-consumer-run-net10",
-                                $"{ProjectName} (net10.0)",
+                                $"package-consumer-run-{targetFramework.Replace('.', '-')}",
+                                $"{ProjectName} ({targetFramework})",
                                 includeNoLogo: false,
                                 includeNuGetAuditProperty: false,
                                 includeOfflineRestoreProperty: false,
                                 workingDirectory: Path.GetDirectoryName(executableDll),
                                 additionalEnvironmentVariables: environment);
-                            commands.Add(ToCommandReport("run-net10.0", run, Path.GetDirectoryName(executableDll)!));
-                            execution = ParseAndValidateExecution(run.ProcessResult, findings);
+                            commands.Add(ToCommandReport($"run-{targetFramework}", run, Path.GetDirectoryName(executableDll)!));
+                            var execution = ParseAndValidateExecution(run.ProcessResult, targetFramework, findings);
+                            if (execution is not null)
+                                executions.Add(execution);
                         }
                     }
                 }
@@ -314,7 +311,7 @@ public sealed class PackageConsumerSmokeRunner
             candidates,
             commands,
             resolvedPackages,
-            execution,
+            executions,
             generatedSource,
             findings,
             startedAtUtc);
@@ -340,7 +337,7 @@ public sealed class PackageConsumerSmokeRunner
         builder.AppendLine($"- restore: {(report.Summary.RestoreSucceeded ? "passed" : "failed")}");
         builder.AppendLine($"- builds: {report.Summary.SuccessfulBuildCount}/{report.Summary.BuildCount} passed");
         builder.AppendLine($"- generated source: {(report.Summary.GeneratedSourceVerified ? "verified" : "not verified")}");
-        builder.AppendLine($"- net10 execution: {(report.Summary.ExecutionSucceeded ? "passed" : "failed")}");
+        builder.AppendLine($"- all runtime executions: {(report.Summary.ExecutionSucceeded ? "passed" : "failed")}");
         builder.AppendLine($"- complete invocation: {(report.IsCompleteForInvocation ? "yes" : "no")}");
         builder.AppendLine($"- hard failures: {report.Summary.HardFailureCount}");
         builder.AppendLine();
@@ -398,13 +395,15 @@ public sealed class PackageConsumerSmokeRunner
         IReadOnlyList<PackageConsumerCandidatePackage> candidates,
         IReadOnlyList<PackageConsumerCommandReport> commands,
         IReadOnlyList<PackageConsumerResolvedPackage> resolvedPackages,
-        PackageConsumerExecutionReport? execution,
+        IReadOnlyList<PackageConsumerExecutionReport> executions,
         PackageConsumerGeneratedSourceReport generatedSource,
         IReadOnlyList<PackageConsumerSmokeFinding> findings,
         DateTimeOffset startedAtUtc)
     {
         var buildCommands = commands.Where(static command => command.Name.StartsWith("build-", StringComparison.Ordinal)).ToArray();
         var hardFailureCount = findings.Count(static finding => finding.Severity == PackageConsumerSmokeFindingSeverity.Error);
+        var executionsPassed = executions.Select(static execution => execution.TargetFramework).SequenceEqual(RequiredTargetFrameworks) &&
+                               executions.All(static execution => execution.ContractValidated);
         var summary = new PackageConsumerSmokeSummary(
             RequiredPackageIds.Length,
             candidates.Count,
@@ -412,20 +411,18 @@ public sealed class PackageConsumerSmokeRunner
             buildCommands.Length,
             buildCommands.Count(static command => command.Succeeded),
             commands.Any(static command => command.Name == "restore" && command.Succeeded),
-            execution?.ContractValidated == true,
+            executionsPassed,
             generatedSource.Passed,
             findings.Count,
             hardFailureCount,
             hardFailureCount > 0);
 
-        var expectedCommands = new[]
-        {
+        string[] expectedCommands =
+        [
             "restore",
-            "build-net8.0",
-            "build-net9.0",
-            "build-net10.0",
-            "run-net10.0"
-        };
+            .. RequiredTargetFrameworks.Select(static framework => $"build-{framework}"),
+            .. RequiredTargetFrameworks.Select(static framework => $"run-{framework}")
+        ];
         var candidateSetComplete = RequiredPackageIds.All(id =>
             candidates.Count(package =>
                 package.Id.Equals(id, StringComparison.OrdinalIgnoreCase) &&
@@ -446,7 +443,7 @@ public sealed class PackageConsumerSmokeRunner
                        commands.All(static command =>
                            !string.IsNullOrWhiteSpace(command.RawLogPath) && File.Exists(command.RawLogPath)) &&
                        generatedSource.Passed &&
-                       execution?.ContractValidated == true;
+                       executionsPassed;
         var completedAtUtc = DateTimeOffset.UtcNow;
         var outcome = complete ? PackageConsumerSmokeOutcome.Passed : PackageConsumerSmokeOutcome.Failed;
         var artifactPaths = commands
@@ -472,7 +469,7 @@ public sealed class PackageConsumerSmokeRunner
             candidates,
             commands,
             resolvedPackages,
-            execution,
+            executions,
             generatedSource,
             findings,
             summary)
@@ -1017,6 +1014,7 @@ public sealed class PackageConsumerSmokeRunner
 
     private static PackageConsumerExecutionReport? ParseAndValidateExecution(
         ExternalCommandResult result,
+        string targetFramework,
         ICollection<PackageConsumerSmokeFinding> findings)
     {
         var line = result.StandardOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -1047,7 +1045,7 @@ public sealed class PackageConsumerSmokeRunner
             return null;
         }
 
-        var valid = IsExecutionContractValid(execution, result.ExitCode);
+        var valid = IsExecutionContractValid(execution, result.ExitCode, targetFramework);
         execution = execution with
         {
             ContractValidated = valid,
@@ -1058,16 +1056,16 @@ public sealed class PackageConsumerSmokeRunner
             AddError(
                 findings,
                 "execution-contract-failed",
-                "net10.0 execution did not satisfy the exact Memory, SQLite, MySQL compilation-probe, and aggregate result contract.");
+                $"{targetFramework} execution did not satisfy the exact Memory, SQLite, MySQL compilation-probe, and aggregate result contract.");
         }
 
         return execution;
     }
 
-    internal static bool IsExecutionContractValid(PackageConsumerExecutionReport execution, int exitCode) =>
+    internal static bool IsExecutionContractValid(PackageConsumerExecutionReport execution, int exitCode, string targetFramework) =>
             exitCode == 0 &&
             execution.SchemaVersion == ExecutionSchemaVersion &&
-            execution.TargetFramework == "net10.0" &&
+            execution.TargetFramework == targetFramework &&
             execution.Passed &&
             execution.Memory.Passed &&
             execution.Memory.FoundId == 17 &&
@@ -1180,15 +1178,11 @@ public sealed class PackageConsumerSmokeRunner
         }
     }
 
-    private static string? FindExecutableDll(string buildDirectory) =>
-        Directory.Exists(buildDirectory)
-            ? Directory.EnumerateFiles(buildDirectory, $"{ProjectName}.dll", SearchOption.AllDirectories)
-                .Where(path => path.Contains("net10.0", StringComparison.OrdinalIgnoreCase))
-                .Where(path => path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
-                .Where(path => File.Exists(Path.ChangeExtension(path, ".runtimeconfig.json")))
-                .OrderBy(path => path.Length)
-                .FirstOrDefault()
-            : null;
+    private static string? FindExecutableDll(string buildDirectory, string targetFramework)
+    {
+        var path = Path.Combine(buildDirectory, "bin", ProjectName, $"release_{targetFramework}", $"{ProjectName}.dll");
+        return File.Exists(path) && File.Exists(Path.ChangeExtension(path, ".runtimeconfig.json")) ? path : null;
+    }
 
     private static void ValidateAssetsTargets(
         JsonElement root,

@@ -11,6 +11,18 @@ namespace DataLinq.Tests.Unit;
 public sealed class ApiCompatibilityReporterTests
 {
     [Test]
+    public async Task RemovedPackageTarget_IsReportedAsABaselineBreakWithoutAssemblyPaths()
+    {
+        var diagnostics = Parse("<Suppression><DiagnosticId>PKV006</DiagnosticId><Target>net8.0</Target></Suppression>");
+        var finding = ApiCompatibilityReporter.ClassifyDiagnostics(
+            "DataLinq", null, ApiCompatibilityComparisonKind.PackageBaseline, diagnostics, diagnostics).Single();
+
+        await Assert.That(finding.Severity).IsEqualTo(ApiCompatibilityFindingSeverity.Error);
+        await Assert.That(finding.ChangeKind).IsEqualTo(ApiCompatibilityChangeKind.CompatibilityBreak);
+        await Assert.That(finding.Target).IsEqualTo("net8.0");
+    }
+
+    [Test]
     public async Task Classifier_SeparatesBreaksFrameworkMismatchesAndAdditions()
     {
         var normal = Parse(
@@ -332,7 +344,7 @@ public sealed class ApiCompatibilityReporterTests
             null,
             null,
             null,
-            "10.0.400",
+            "11.0.101",
             runner,
             [],
             [],
@@ -388,7 +400,7 @@ public sealed class ApiCompatibilityReporterTests
             null,
             null,
             null,
-            "10.0.400",
+            "11.0.101",
             runner,
             [],
             [],

@@ -3,7 +3,6 @@ param(
     [Parameter(Mandatory)][string]$CandidateDirectory,
     [Parameter(Mandatory)][string]$CandidateVersion,
     [Parameter(Mandatory)][string]$BaselineDirectory,
-    [Parameter(Mandatory)][string]$DotNet9,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateSet('W3W4','W5')][string]$FixtureMode = 'W3W4'
 )
@@ -14,7 +13,6 @@ $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $candidate = (Resolve-Path -LiteralPath $CandidateDirectory).Path
 $baseline = (Resolve-Path -LiteralPath $BaselineDirectory).Path
-$runtime9 = (Resolve-Path -LiteralPath $DotNet9).Path
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $output) { throw 'Use a fresh output directory.' }
 New-Item -ItemType Directory -Path $output | Out-Null
@@ -28,18 +26,14 @@ $report = [ordered]@{ SchemaVersion = 'w3.consumer-output-verification.v1'; Pass
 function Hash([string]$path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() }
 function CheckGraph([string]$fixture, [string]$version, [string]$feed) {
     $assets = Get-Content (Join-Path $PSScriptRoot "$fixture/obj/project.assets.json") -Raw | ConvertFrom-Json -AsHashtable
-    if ($assets.targets.Count -ne 3) { throw "$fixture must resolve exactly three TFMs." }
-    foreach ($tfm in 'net8.0','net9.0','net10.0') {
+    if ($assets.targets.Count -ne 2) { throw "$fixture must resolve exactly two TFMs." }
+    foreach ($tfm in 'net10.0', 'net11.0') {
         $target = $assets.targets[$tfm]
         if (!$target) { throw "Missing $tfm graph." }
         if ($target.Values.Where({ $_.type -ne 'package' }).Count) { throw 'A project/non-package dependency escaped into the fixture.' }
         if ($version -eq $CandidateVersion) {
             $asyncPackages = @($target.Keys | Where-Object { $_ -like 'System.Linq.AsyncEnumerable/*' })
-            if ($tfm -eq 'net10.0') {
-                if ($asyncPackages.Count) { throw '.NET 10 unexpectedly consumes the async LINQ package.' }
-            } elseif ($asyncPackages.Count -ne 1 -or $asyncPackages[0] -ne 'System.Linq.AsyncEnumerable/10.0.12') {
-                throw 'Missing or unexpected transitive async LINQ version.'
-            }
+            if ($asyncPackages.Count) { throw "$fixture/$tfm unexpectedly consumes the async LINQ package." }
         }
     }
     if ($fixture -eq 'AsyncMemoryConsumer' -and @($assets.libraries.Keys | Where-Object { $_ -match '(?i)sqlite|mysql|maria' }).Count) {
@@ -69,7 +63,7 @@ try {
     foreach ($fixture in 'AsyncPackageConsumer','AsyncMemoryConsumer','AsyncEfCoexistence') {
         CheckGraph $fixture $CandidateVersion $candidate
     }
-    foreach ($tfm in 'net8.0','net9.0','net10.0') {
+    foreach ($tfm in 'net10.0', 'net11.0') {
         $legacy = Join-Path $PSScriptRoot "Legacy092Consumer/bin/Release/$tfm/Legacy092Consumer.dll"
         $frozen = Join-Path $output "Legacy092Consumer-$tfm.dll"
         Copy-Item -LiteralPath $legacy -Destination $frozen
@@ -86,8 +80,7 @@ try {
             if ($fixture -eq 'AsyncPackageConsumer') { $arguments += @($frozen, (Join-Path $output "contract-$tfm.json")) }
             if ($fixture -eq 'AsyncPackageConsumer' -and $FixtureMode -eq 'W5') { $arguments += '--w5' }
             $log = Join-Path $output "$fixture-$tfm.log"
-            if ($tfm -eq 'net9.0') { $lines = @(& $runtime9 @arguments 2>&1) }
-            else { $lines = @(& (Join-Path $repo 'scripts/dotnet-sandbox.ps1') @arguments 2>&1) }
+            $lines = @(& dotnet @arguments 2>&1)
             $exit = $LASTEXITCODE
             $lines | Set-Content -LiteralPath $log
             $major = $tfm.Substring(3).Split('.')[0]

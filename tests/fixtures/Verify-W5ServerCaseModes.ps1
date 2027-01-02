@@ -12,8 +12,8 @@ $consumer = (Resolve-Path -LiteralPath $ConsumerAssembly).Path
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $output) { throw 'Use a fresh output directory.' }
 New-Item -ItemType Directory -Path $output | Out-Null
-$podman = (Get-Command podman -CommandType Application).Source
-$dotnet = (Get-Command dotnet -CommandType Application).Source
+$podman = (Get-Command podman -CommandType Application | Select-Object -First 1).Source
+$dotnet = (Get-Command dotnet -CommandType Application | Select-Object -First 1).Source
 $records = [Collections.Generic.List[object]]::new()
 $report = [ordered]@{ Passed = $false; Consumer = $consumer; ConsumerSha256 = (Get-FileHash -LiteralPath $consumer -Algorithm SHA256).Hash.ToLowerInvariant() }
 $previousConnection = $env:DATALINQ_W5_SERVER_CONNECTION

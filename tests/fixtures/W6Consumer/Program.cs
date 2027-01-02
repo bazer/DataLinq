@@ -6,9 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using PackedGenerated;
 
 await using var fixture = await SqliteTestDatabase<AdvancedDatabase>.CreateAsync();
-#if NET8_0
 VerifyBorrowedFixtureOwnership(fixture);
-#endif
 var services = new ServiceCollection();
 services.AddDataLinq<AdvancedDatabase>("application").UseSQLiteConnectionString("unused").AsDefault();
 services.ReplaceDataLinqWithSqliteInMemory(fixture);
@@ -29,7 +27,6 @@ if (AppContext.TargetFrameworkName != $".NETCoreApp,Version=v{Environment.Versio
     throw new InvalidOperationException("Consumer ran on an unexpected major runtime.");
 Console.WriteLine($"W6 consumer passed on {System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription}.");
 
-#if NET8_0
 static void VerifyBorrowedFixtureOwnership(SqliteTestDatabase<AdvancedDatabase> fixture)
 {
     var services = new ServiceCollection();
@@ -40,7 +37,7 @@ static void VerifyBorrowedFixtureOwnership(SqliteTestDatabase<AdvancedDatabase> 
         try
         {
             host.GetRequiredKeyedService<Database<AdvancedDatabase>>("conflict");
-            throw new InvalidOperationException("DI 8.0.1 allowed the factory to take ownership of the borrowed fixture.");
+            throw new InvalidOperationException("DI allowed the factory to take ownership of the borrowed fixture.");
         }
         catch (InvalidOperationException failure) when (failure.Message.Contains("both application-owned and container-owned", StringComparison.Ordinal))
         {
@@ -49,4 +46,3 @@ static void VerifyBorrowedFixtureOwnership(SqliteTestDatabase<AdvancedDatabase> 
     }
     if (fixture.Query().Parents.Count() != 0) throw new InvalidOperationException("Expected an empty fixture after host disposal.");
 }
-#endif

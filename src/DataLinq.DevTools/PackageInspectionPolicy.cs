@@ -48,9 +48,8 @@ public static class PackageInspectionPolicy
 
     public static IReadOnlyList<string> PublicTargetFrameworks { get; } = Array.AsReadOnly(
     [
-        "net8.0",
-        "net9.0",
-        "net10.0"
+        "net10.0",
+        "net11.0"
     ]);
 
     public static IReadOnlyList<string> MemoryTargetFrameworks { get; } = PublicTargetFrameworks;

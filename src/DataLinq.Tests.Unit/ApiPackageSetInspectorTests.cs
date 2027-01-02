@@ -488,7 +488,8 @@ public sealed class ApiPackageSetInspectorTests
             expectedPackageIds ?? BaselinePackageIds,
             lockedSha256ByPackageId,
             expectedRepositoryCommit,
-            expectedRepositoryUrl);
+            expectedRepositoryUrl,
+            UseLegacyFrameworks: true);
 
     private static TException? Capture<TException>(Action action)
         where TException : Exception
@@ -581,7 +582,8 @@ public sealed class ApiPackageSetInspectorTests
             string nuspecNamespace = SupportedNuspecNamespace,
             string? repositoryType = "git",
             string? idNamespace = null,
-            bool idContainsElement = false)
+            bool idContainsElement = false,
+            bool legacy = true)
         {
             var packagePath = Path.Combine(
                 PackageDirectory,
@@ -605,7 +607,8 @@ public sealed class ApiPackageSetInspectorTests
                 .ToHashSet(StringComparer.Ordinal);
             var invalid = (invalidPrimaryAssets ?? [])
                 .ToHashSet(StringComparer.Ordinal);
-            foreach (var targetFramework in new[] { "net8.0", "net9.0", "net10.0" })
+            string[] frameworks = legacy ? ["net8.0", "net9.0", "net10.0"] : ["net10.0", "net11.0"];
+            foreach (var targetFramework in frameworks)
             {
                 var primaryPath = PrimaryAssetPath(packageId, targetFramework);
                 if (!omitted.Contains(primaryPath))

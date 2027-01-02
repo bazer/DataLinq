@@ -2,7 +2,6 @@
 param(
     [Parameter(Mandatory)][string]$CandidateDirectory,
     [Parameter(Mandatory)][string]$CandidateVersion,
-    [string]$DotNet9 = 'dotnet',
     [string]$DependencySource = 'https://api.nuget.org/v3/index.json'
 )
 $ErrorActionPreference = 'Stop'
@@ -39,11 +38,8 @@ foreach ($id in $ids) {
         throw "Restored archive differs from the candidate for $id."
     }
 }
-foreach ($tfm in 'net8.0', 'net9.0', 'net10.0') {
+foreach ($tfm in 'net10.0', 'net11.0') {
     $graph = $assets.targets[$tfm]
-    if ($tfm -eq 'net8.0' -and -not $graph.ContainsKey('Microsoft.Extensions.DependencyInjection/8.0.1')) {
-        throw 'The net8.0 ownership regression requires the DI 8.0.1 container.'
-    }
     $packages = @($graph.Keys | ForEach-Object { ($_ -split '/')[0] })
     $actual = @($packages | Where-Object { $_ -like 'DataLinq*' })
     if (Compare-Object $ids $actual) { throw "Unexpected DataLinq closure on $tfm ($actual)." }
@@ -55,8 +51,7 @@ foreach ($tfm in 'net8.0', 'net9.0', 'net10.0') {
     }
     & dotnet build $project @properties --no-restore -c Release -f $tfm
     if ($LASTEXITCODE -ne 0) { throw "Consumer build failed for $tfm." }
-    $runtime = if ($tfm -eq 'net9.0') { $DotNet9 } else { 'dotnet' }
-    & $runtime (Join-Path $run "bin/Release/$tfm/W6Consumer.dll")
+    & dotnet (Join-Path $run "bin/Release/$tfm/W6Consumer.dll")
     if ($LASTEXITCODE -ne 0) { throw "Consumer failed on $tfm." }
 }
 Write-Output "Verified candidate $CandidateVersion. Restore assets and binaries: $run"
