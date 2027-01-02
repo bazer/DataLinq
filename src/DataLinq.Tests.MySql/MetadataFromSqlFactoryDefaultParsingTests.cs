@@ -229,6 +229,36 @@ public class MetadataFromSqlFactoryDefaultParsingTests
     }
 
     [Test]
+    [Arguments("0.00")]
+    [Arguments("-1234567890123456789012345.6780")]
+    [Arguments("0.0000000000000000000000000001")]
+    public async Task ParseDefaultValue_DecimalPreservesExactSqlLiteral(string literal)
+    {
+        var factory = new TestMetadataFromSqlFactory(new MetadataFromDatabaseFactoryOptions());
+        var (table, _, property) = CreateValueProperty("amount", "decimal");
+        var column = new TestColumn("amount", "decimal", "decimal(29,4)", literal);
+        var attribute = factory.ParseDefaultForTest(table, column, property);
+
+        await Assert.That(attribute!.Value).IsTypeOf<decimal>();
+        var (_, withDefault, _) = CreateValueProperty("amount", "decimal", [attribute]);
+        var sql = SqlFromMetadataFactory.GetFactoryFromDatabaseType(DataLinq.DatabaseType.MariaDB);
+        await Assert.That(sql.GetDefaultValue(withDefault)).IsEqualTo(literal);
+    }
+
+    [Test]
+    public async Task ParseDefaultValue_ExcessDecimalPrecisionPreservesSqlWithoutRounding()
+    {
+        const string literal = "1.23456789012345678901234567895";
+        var factory = new TestMetadataFromSqlFactory(new MetadataFromDatabaseFactoryOptions());
+        var (table, _, property) = CreateValueProperty("amount", "decimal");
+        var column = new TestColumn("amount", "decimal", "decimal(30,29)", literal);
+        var attribute = factory.ParseDefaultForTest(table, column, property);
+
+        await Assert.That(attribute).IsTypeOf<DefaultSqlAttribute>();
+        await Assert.That(((DefaultSqlAttribute)attribute!).Expression).IsEqualTo($"({literal})");
+    }
+
+    [Test]
     public async Task ParseDefaultValue_ParenthesizedNumericLiteral_IsUnwrappedAndTyped()
     {
         var factory = new TestMetadataFromSqlFactory(new MetadataFromDatabaseFactoryOptions());

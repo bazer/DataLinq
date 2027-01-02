@@ -212,7 +212,7 @@ public static class MetadataRoundtripComparison
             _ => attribute.Value.ToString()
         };
 
-        var attributeTypeName = attribute is DefaultGuidAttribute
+        var attributeTypeName = attribute is DefaultGuidAttribute or DefaultDecimalAttribute
             ? nameof(DefaultAttribute)
             : attribute.GetType().Name;
 

@@ -475,6 +475,20 @@ public partial class TestDb : IDatabaseModel {{ public TestDb(DataSourceAccess d
     }
 
     [Test]
+    public async Task ParseAttributeSyntax_DefaultDecimal_RejectsInvalidOrInexactArguments()
+    {
+        foreach (var argument in new[] { "", "123", "KnownValue", "\"1\", \"2\"", "\"1,25\"", "\"1e2\"",
+            "\"79228162514264337593543950336\"", "\"1.23456789012345678901234567895\"", "\"0.00000000000000000000000000001\"" })
+        {
+            var (parser, syntax) = GetAttributeSyntax($"[DefaultDecimal({argument})]");
+            var result = parser.ParseAttribute(syntax);
+            await Assert.That(result.TryUnwrap(out _, out var failure)).IsFalse();
+            await Assert.That(failure.FailureType).IsEqualTo(DLFailureType.InvalidArgument);
+            await Assert.That(failure.Message).Contains("DefaultDecimal");
+        }
+    }
+
+    [Test]
     public async Task ParseAttributeSyntax_DefaultValue_NegativeDecimalLiteral_UsesTypedValue()
     {
         var (parser, syntax) = GetAttributeSyntax(@"[Default(-12.50M)]");

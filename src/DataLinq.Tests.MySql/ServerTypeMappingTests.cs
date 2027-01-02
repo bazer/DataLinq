@@ -105,7 +105,7 @@ public class ServerTypeMappingTests
             var provider = providerFactory();
             yield return () => new NumericDefaultScenario(provider with { }, "INT", typeof(int), 0, "[Default(0)]");
             yield return () => new NumericDefaultScenario(provider with { }, "BIGINT", typeof(long), 0L, "[Default(0L)]");
-            yield return () => new NumericDefaultScenario(provider with { }, "DECIMAL(10, 2)", typeof(decimal), 0m, "[Default(0.00M)]");
+            yield return () => new NumericDefaultScenario(provider with { }, "DECIMAL(10, 2)", typeof(decimal), 0m, "[DefaultDecimal(\"0.00\")]");
         }
     }
 
@@ -202,11 +202,11 @@ public class ServerTypeMappingTests
     [Test]
     [Property(TestProviderAffinity.PropertyName, TestProviderAffinity.ServerFamily)]
     [MethodDataSource(nameof(QuotedNumericDefaultCases))]
-    public async Task ParseDatabase_QuotedNumericDefaults_AreTypedAndGeneratedWithoutStringLiterals(NumericDefaultScenario scenario)
+    public async Task ParseDatabase_QuotedNumericDefaults_GenerateTypedDefaults(NumericDefaultScenario scenario)
     {
         using var schema = ServerSchemaDatabase.Create(
             scenario.Provider,
-            nameof(ParseDatabase_QuotedNumericDefaults_AreTypedAndGeneratedWithoutStringLiterals),
+            nameof(ParseDatabase_QuotedNumericDefaults_GenerateTypedDefaults),
             $"""
             CREATE TABLE quoted_numeric_default_test (
                 id INT PRIMARY KEY AUTO_INCREMENT,

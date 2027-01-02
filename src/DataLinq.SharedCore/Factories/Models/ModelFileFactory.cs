@@ -478,6 +478,14 @@ public class ModelFileFactory
                 yield return $"{namespaceTab}{tab}[DefaultNewUUID({enums.Format(defaultNewUuid.Version)})]";
             else if (defaultAttr is DefaultSqlAttribute defaultSql)
                 yield return $"{namespaceTab}{tab}[DefaultSql({enums.Format(defaultSql.DatabaseType)}, {SymbolDisplay.FormatLiteral(defaultSql.Expression, quote: true)})]";
+            else if (defaultAttr?.Value is decimal amount)
+            {
+                if (defaultAttr.CodeExpression is not null ||
+                    (defaultAttr.GetType() != typeof(DefaultAttribute) && defaultAttr is not DefaultDecimalAttribute))
+                    throw new NotSupportedException("Fixed decimal default regeneration cannot preserve custom attribute subtypes or CodeExpression semantics.");
+
+                yield return $"{namespaceTab}{tab}[DefaultDecimal({FormatStringLiteral(amount.ToString(System.Globalization.CultureInfo.InvariantCulture))})]";
+            }
             else if (defaultAttr?.Value is DateTime or DateTimeOffset or TimeSpan)
             {
                 if (defaultAttr.CodeExpression is not null ||
