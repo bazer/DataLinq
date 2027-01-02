@@ -7,7 +7,7 @@
 
 **Target release:** 0.10.
 
-**Last reviewed:** 2027-01-02 ([#269](https://github.com/bazer/DataLinq/issues/269), runtime and package targets before W8).
+**Last reviewed:** 2027-01-02 ([#269](https://github.com/bazer/DataLinq/issues/269), runtime targets and five pre-W8 fixes).
 
 **Authority:** The [0.10 implementation roadmap](README.md) owns release scope. This document owns dependency order, shared-contract decisions, merge gates, and stop rules.
 
@@ -26,6 +26,7 @@ It does not authorize implementation outside the 0.10 roadmap.
 | V10 startup validation | [Schema Validation Hooks](../../providers-and-features/Schema%20Validation%20Hooks.md) | host policy, structured result, cancellation/timeout behavior | V10 gate |
 | T10 testing support | [Model Testing and Mocking Support](../../testing/Model%20Testing%20and%20Mocking%20Support.md) | public SQLite fixture, transactional seeding, host registration replacement | T10 gate |
 | G10 source aliases | [Issue #93](https://github.com/bazer/DataLinq/issues/93) | semantic type identity and incremental dependencies | G10 gate |
+| Model generation and diagnostics | [Pre-W8 fixes](#correctness-fixes-before-w8) | source binding, model regeneration and provider metrics lifetime | [Focused checks](Release%20Evidence%20and%20Closeout%20Implementation%20Plan.md#correctness-fixes-before-w8) |
 | R10 release evidence | [Release Evidence and Closeout Plan](Release%20Evidence%20and%20Closeout%20Implementation%20Plan.md) | manifests, candidate identity, evidence validity, go/no-go | final gate |
 
 ## Decisions To Freeze Before Public API Work
@@ -161,7 +162,16 @@ flowchart TD
     W5 --> W8
     W6B --> W8
     W7 --> SDK["SDK 11 and package consumers on .NET 10 and 11"]
-    SDK --> W8
+    SDK --> DEC["#258 decimal defaults"]
+    SDK --> CTX["#270 CLI constants and source context"]
+    CTX --> DEF["#271 scalar defaults"]
+    CTX --> ENUM["#272 enum binding"]
+    SDK --> MET["#275 provider metrics"]
+    W6B --> MET
+    DEC --> W8
+    DEF --> W8
+    ENUM --> W8
+    MET --> W8
     W8 --> W9["W9 frozen-candidate closeout"]
 ```
 
@@ -389,6 +399,17 @@ Exit gate: all acceptance criteria in [issue #93](https://github.com/bazer/DataL
 - Use TUnit 1.75.0. With an empty provider method source, 1.76.0 and 1.96.0 invoked a test with no arguments. The latter failed six server-only tests in the SQLite plan. Skipping empty sources would violate the zero-skip shard policy.
 - Keep the 0.9.2 baseline lock unchanged. Review PKV006 for each retired framework in each of the five existing libraries, the two obsolete cross-framework lock-field dispositions and the existing relation API breaks. Compare both CLI builds with the published .NET 10 assembly. Review the two new Testing surfaces.
 - Run the full provider, platform and performance checks at W8. Retain the SQLite WASM0001 warnings and investigate the Memory scanner’s existing friend-assembly matches against the new artifacts. Repeat the required checks for the exact W9 candidate.
+
+### Correctness fixes before W8
+
+Start from the SDK 11 upgrade in [PR #276](https://github.com/bazer/DataLinq/pull/276). Keep a separate PR for each issue. Decimal generation and metrics can proceed independently of the shared file reader.
+
+1. **Model generation** owns [#258](https://github.com/bazer/DataLinq/issues/258). Encode decimal defaults exactly in legal C# attribute arguments. Keep decimal values typed through model regeneration, compiled metadata, mutable initialization and SQL.
+2. **CLI model reading** owns [#270](https://github.com/bazer/DataLinq/issues/270). Resolve type constants with a bounded source context shared by the next two fixes. Keep additional source files outside model discovery and write targets. Preserve safe expressions separately from the values used for SQL, creation, validation and diff. Do not execute consumer code or require a project build.
+3. **Generator and file reader** own [#271](https://github.com/bazer/DataLinq/issues/271) and [#272](https://github.com/bazer/DataLinq/issues/272). Bind ordinary defaults in their original scope, select external enums by C# identity and evaluate their member values within the supported metadata range. Keep W7 alias protections. A missing or ambiguous binding must never turn expression text or an unrelated enum into a database value.
+4. **Runtime diagnostics** owns [#275](https://github.com/bazer/DataLinq/issues/275). Bound retained metrics across synchronous and asynchronous disposal, including W6 fixtures. Specify snapshot and reset behavior for live and retired providers before comparing telemetry in W8.
+
+Before W8, resolve all P1, P2 and P3 review findings and repeat review on each revised change. Attach [focused evidence](Release%20Evidence%20and%20Closeout%20Implementation%20Plan.md#correctness-fixes-before-w8) to the corresponding PR. W8 checks the combined changes and W9 repeats the checks on the frozen candidate under [#106](https://github.com/bazer/DataLinq/issues/106).
 
 ### W8: Provisional Integration Evidence
 

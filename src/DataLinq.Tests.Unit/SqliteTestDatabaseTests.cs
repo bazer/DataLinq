@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using DataLinq.Attributes;
 using DataLinq.Cache;
+using DataLinq.Diagnostics;
 using DataLinq.Instances;
 using DataLinq.Interfaces;
 using DataLinq.Mutation;
@@ -184,8 +185,10 @@ public sealed class SqliteTestDatabaseTests
     public async Task UnsupportedCheckReleasesTheStoreAndNamesTheConstraint(bool asynchronous)
     {
         using var observer = new SqliteConnection();
+        IDatabaseProvider? provider = null;
         FixtureCheckDb.Observe.Value = source =>
         {
+            provider = source.Provider;
             observer.ConnectionString = source.Provider.ConnectionString;
             observer.Open();
             using var command = observer.CreateCommand();
@@ -197,6 +200,7 @@ public sealed class SqliteTestDatabaseTests
             var failure = asynchronous
                 ? await Assert.That(async () => { await SqliteTestDatabase<FixtureCheckDb>.CreateAsync(); }).Throws<NotSupportedException>()
                 : await Assert.That(() => SqliteTestDatabase<FixtureCheckDb>.Create()).Throws<NotSupportedException>();
+            await Assert.That(DataLinqMetrics.RegisteredTableCount(provider!)).IsNull();
             await Assert.That(failure!.Message).Contains("ck_amount").And.Contains("fixture_amounts");
             observer.Close();
             observer.Open();
@@ -242,8 +246,10 @@ public sealed class SqliteTestDatabaseTests
     {
         CacheCleanupScheduler? scheduler = null;
         var constructorFailure = new InvalidOperationException("The test model failed to initialize.");
+        IDatabaseProvider? provider = null;
         FixtureCheckDb.Observe.Value = source =>
         {
+            provider = source.Provider;
             scheduler = source.Provider.State.Cache.CleanupScheduler;
             throw constructorFailure;
         };
@@ -253,6 +259,7 @@ public sealed class SqliteTestDatabaseTests
                 ? await Assert.That(async () => { await SqliteTestDatabase<FixtureCheckDb>.CreateAsync(); }).Throws<InvalidOperationException>()
                 : await Assert.That(() => SqliteTestDatabase<FixtureCheckDb>.Create()).Throws<InvalidOperationException>();
             await Assert.That(failure).IsSameReferenceAs(constructorFailure);
+            await Assert.That(DataLinqMetrics.RegisteredTableCount(provider!)).IsNull();
             await Assert.That(scheduler).IsNotNull();
             await Assert.That(scheduler!.IsRunning).IsFalse();
             await Assert.That(() => scheduler.Start()).Throws<ObjectDisposedException>();

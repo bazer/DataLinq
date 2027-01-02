@@ -15,7 +15,8 @@ internal readonly record struct DataLinqTelemetryContext(
     string ProviderInstanceId,
     string ProviderTypeName,
     string DatabaseName,
-    DatabaseType DatabaseType)
+    DatabaseType DatabaseType,
+    DataLinqProviderMetricsState Metrics)
 {
     public static DataLinqTelemetryContext FromProvider(IDatabaseProvider? databaseProvider)
         => databaseProvider is null
@@ -23,12 +24,14 @@ internal readonly record struct DataLinqTelemetryContext(
                 ProviderInstanceId: string.Empty,
                 ProviderTypeName: "Unknown",
                 DatabaseName: string.Empty,
-                DatabaseType: DatabaseType.Unknown)
+                DatabaseType: DatabaseType.Unknown,
+                Metrics: DataLinqMetrics.Unknown)
             : new DataLinqTelemetryContext(
                 ProviderInstanceId: databaseProvider.TelemetryInstanceId,
                 ProviderTypeName: databaseProvider.GetType().Name,
                 DatabaseName: databaseProvider.DatabaseName,
-                DatabaseType: databaseProvider.DatabaseType);
+                DatabaseType: databaseProvider.DatabaseType,
+                Metrics: DataLinqMetrics.ForProvider(databaseProvider));
 }
 
 internal static class DataLinqTelemetry

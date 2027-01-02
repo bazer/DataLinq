@@ -7,7 +7,7 @@
 
 **Target release:** 0.10.
 
-**Last reviewed:** 2027-01-02 ([#269](https://github.com/bazer/DataLinq/issues/269), runtime and package targets before W8).
+**Last reviewed:** 2027-01-02 ([#269](https://github.com/bazer/DataLinq/issues/269), runtime targets and five pre-W8 fixes).
 
 **Runtime decision for 0.10.** All seven packages, including the CLI, move to .NET 10 LTS and .NET 11. Applications on .NET 8 or 9 must remain on 0.9.x until retargeted. The [pre-W8 integration step](Implementation%20Order%20and%20Integration%20Plan.md#runtime-and-dependency-upgrade-before-w8) supersedes earlier target lists. Preserve W0–W7 captures and the published 0.9.2 baseline as historical evidence.
 
@@ -252,6 +252,12 @@ Acceptance summary:
 
 Explicit non-goal: a broad generator or metadata architecture rewrite unrelated to semantic type identity.
 
+### Correctness fixes before W8
+
+After the [runtime upgrade](https://github.com/bazer/DataLinq/pull/276), require the [five fixes](Implementation%20Order%20and%20Integration%20Plan.md#correctness-fixes-before-w8) for decimal attributes, CLI type constants, scalar defaults, enum binding and provider metrics. Generated code must compile and agree with SQL. When source binding is uncertain, report the offending declaration before modifying files or databases. Retiring a provider must release its per-instance metrics state without losing other providers' observations.
+
+Record [focused evidence](Release%20Evidence%20and%20Closeout%20Implementation%20Plan.md#correctness-fixes-before-w8) for each issue and repeat the checks on the integrated branch and frozen candidate.
+
 ### R10: Release Evidence And Closeout
 
 Owner: [0.10 Release Evidence and Closeout Implementation Plan](Release%20Evidence%20and%20Closeout%20Implementation%20Plan.md).
@@ -277,7 +283,10 @@ flowchart LR
     H --> T["T10 unit-of-work testing"]
     A --> T
     S["SQLite in-memory provider"] --> T
-    G["G10 source aliases"] --> R["R10 release closeout"]
+    G["G10 source aliases"] --> SDK["SDK 11 and package upgrade"]
+    SDK --> F["Five correctness fixes"]
+    T --> F
+    F --> R["R10 release closeout"]
     V --> R
     T --> R
     U --> R
@@ -290,6 +299,7 @@ G10 may proceed independently after the baseline is frozen. W6 seeding and DI re
 DataLinq 0.10 is ready for maintainer release review only when:
 
 - every A10, H10, V10, T10, and G10 acceptance summary is backed by tests
+- all five pre-W8 fixes have passed their focused and integrated checks
 - sync behavior remains compatible or every approved compatibility change is documented and dispositioned
 - SQLite, MySQL, and MariaDB provider matrices pass for current supported targets
 - cancellation and terminal-state tests cover provider and orchestration boundaries

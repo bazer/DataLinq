@@ -912,6 +912,11 @@ internal sealed class BenchmarkContext : IDisposable
     {
         using var startupDatabase = OpenStartupDatabase();
 
+        return LoadStartupEmployee(startupDatabase);
+    }
+
+    private int LoadStartupEmployee(Database<EmployeesDb> startupDatabase)
+    {
         var employee = startupDatabase.Query().Employees.Single(x => x.emp_no == startupEmployeeNumber);
         return employee.emp_no!.Value;
     }
@@ -1114,10 +1119,21 @@ internal sealed class BenchmarkContext : IDisposable
 
         var before = SnapshotMetrics();
 
+        if (scenario is BenchmarkScenario.ProviderInitialization or BenchmarkScenario.StartupPrimaryKeyFetch)
+        {
+            // Disposed providers leave the live totals. Sample before the fresh scope ends.
+            if (scenario == BenchmarkScenario.ProviderInitialization)
+                DatabaseDefinition.TryRemoveLoadedDatabase(typeof(EmployeesDb), out _);
+
+            using var startupDatabase = OpenStartupDatabase();
+            _ = scenario == BenchmarkScenario.StartupPrimaryKeyFetch
+                ? LoadStartupEmployee(startupDatabase)
+                : startupDatabase.Provider.Metadata.TableModels.Length;
+            return CreateDeltaArtifact(method, providerName, GetOperationsPerInvoke(scenario), before, SnapshotMetrics());
+        }
+
         _ = scenario switch
         {
-            BenchmarkScenario.ProviderInitialization => InitializeProviderAndMetadataOnFreshScope(),
-            BenchmarkScenario.StartupPrimaryKeyFetch => LoadEmployeeByPrimaryKeyOnFreshScope(),
             BenchmarkScenario.CrudWorkflowSmall => RunCrudWorkflowSmall(),
             BenchmarkScenario.CrudWorkflowBatch => RunCrudWorkflowBatch(),
             BenchmarkScenario.InsertEmployeesBatch => InsertEmployeesBatch(),

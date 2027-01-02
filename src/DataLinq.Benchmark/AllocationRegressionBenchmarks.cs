@@ -17,8 +17,6 @@ public class AllocationRegressionBenchmarks : IDisposable
 {
     private const string AllocationRegressionCategory = "allocation-regression";
 
-    internal const int ProviderInitializationOperations = 1;
-    internal const int StartupPrimaryKeyOperations = 1;
     internal const int CrudWorkflowSmallOperations = 350;
     internal const int CrudWorkflowBatchOperations = 350;
     internal const int UpdateEmployeesOperations = 2_000;
@@ -201,12 +199,6 @@ public class AllocationRegressionBenchmarks : IDisposable
 
     private void PrepareScenario(BenchmarkScenario scenario)
     {
-        if (scenario == BenchmarkScenario.StartupPrimaryKeyFetch)
-        {
-            DataLinqMetrics.Reset();
-            return;
-        }
-
         switch (scenario)
         {
             case BenchmarkScenario.CrudWorkflowSmall:
@@ -237,10 +229,6 @@ public class AllocationRegressionBenchmarks : IDisposable
     private int ExecuteScenario(BenchmarkScenario scenario)
         => scenario switch
         {
-            BenchmarkScenario.ProviderInitialization =>
-                context!.InitializeProviderAndMetadataOnFreshScope(),
-            BenchmarkScenario.StartupPrimaryKeyFetch =>
-                context!.LoadEmployeeByPrimaryKeyOnFreshScope(),
             BenchmarkScenario.CrudWorkflowSmall => ExecuteCrudWorkflowSmall(),
             BenchmarkScenario.CrudWorkflowBatch => ExecuteCrudWorkflowBatch(),
             BenchmarkScenario.UpdateEmployeesBatch => ExecuteUpdateEmployees(),
@@ -291,6 +279,11 @@ public class AllocationRegressionBenchmarks : IDisposable
         BenchmarkScenario scenario,
         string providerName)
     {
+        // These single-operation scenarios need the snapshot inside the fresh scope.
+        // CaptureTelemetryDelta is also available on the frozen 0.8 replay context.
+        if (scenario is BenchmarkScenario.ProviderInitialization or BenchmarkScenario.StartupPrimaryKeyFetch)
+            return context!.CaptureTelemetryDelta(scenario, providerName);
+
         PrepareScenario(scenario);
         var before = DataLinqMetrics.Snapshot();
         _ = ExecuteScenario(scenario);
@@ -367,8 +360,6 @@ public class AllocationRegressionBenchmarks : IDisposable
     private static int GetOperationsPerInvoke(BenchmarkScenario scenario)
         => scenario switch
         {
-            BenchmarkScenario.ProviderInitialization => ProviderInitializationOperations,
-            BenchmarkScenario.StartupPrimaryKeyFetch => StartupPrimaryKeyOperations,
             BenchmarkScenario.CrudWorkflowSmall => CrudWorkflowSmallOperations,
             BenchmarkScenario.CrudWorkflowBatch => CrudWorkflowBatchOperations,
             BenchmarkScenario.UpdateEmployeesBatch => UpdateEmployeesOperations,
@@ -383,8 +374,6 @@ public class AllocationRegressionBenchmarks : IDisposable
     private static string GetScenarioDisplayName(BenchmarkScenario scenario)
         => scenario switch
         {
-            BenchmarkScenario.ProviderInitialization => "Provider initialization",
-            BenchmarkScenario.StartupPrimaryKeyFetch => "Startup primary-key fetch",
             BenchmarkScenario.CrudWorkflowSmall => "CRUD workflow small",
             BenchmarkScenario.CrudWorkflowBatch => "CRUD workflow batch",
             BenchmarkScenario.UpdateEmployeesBatch => "Update employees",

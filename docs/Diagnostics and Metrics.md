@@ -50,7 +50,19 @@ using DataLinq.Diagnostics;
 var snapshot = DataLinqMetrics.Snapshot();
 ```
 
-The snapshot type is `DataLinqMetricsSnapshot`.
+`DataLinqMetricsSnapshot` shows providers with activity. Its runtime totals sum
+the providers in that snapshot. Disposing a database or SQLite test fixture
+synchronously or asynchronously removes its provider and tables from future
+snapshots. Totals can therefore decrease. A snapshot already taken keeps its
+values, and a snapshot racing disposal may still include the retiring provider.
+Late telemetry cannot register it again. Operations without a provider, such
+as SQLite schema provisioning through a standalone database access object,
+share one `Unknown` entry. Its activity remains visible until reset.
+
+Keep the same providers alive across a benchmark's before and after snapshots.
+To track activity across short-lived database scopes, collect the DataLinq
+meter events as they occur. Provider disposal leaves previously emitted
+measurements intact.
 
 For benchmarks or controlled test runs, you can also reset the collected metrics:
 
@@ -58,7 +70,10 @@ For benchmarks or controlled test runs, you can also reset the collected metrics
 DataLinqMetrics.Reset();
 ```
 
-Do not blindly call `Reset()` in a live multi-consumer production process. That is fine for tests and benchmarks, but it is a blunt tool for shared diagnostics.
+`Reset()` clears activity across all registered providers, including cached
+occupancy values. Existing table handles continue recording into the same
+provider. Reset affects every consumer in the process, so coordinate its use
+with other readers and writers.
 
 ## Hierarchy
 

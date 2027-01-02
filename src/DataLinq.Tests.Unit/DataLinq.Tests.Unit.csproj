@@ -17,6 +17,7 @@
 
 	<ItemGroup>
 		<ProjectReference Include="..\DataLinq\DataLinq.csproj" />
+		<ProjectReference Include="..\DataLinq.Benchmark\DataLinq.Benchmark.csproj" />
 		<ProjectReference Include="..\DataLinq.Benchmark.CLI\DataLinq.Benchmark.CLI.csproj" />
 		<ProjectReference Include="..\DataLinq.CLI\DataLinq.CLI.csproj" />
 		<ProjectReference Include="..\DataLinq.Dev.CLI\DataLinq.Dev.CLI.csproj" />

@@ -5,9 +5,9 @@
 
 **Status:** Active.
 
-**Last reviewed:** 2026-11-14 (accepted W6 package, seeding and DI scope).
+**Last reviewed:** 2027-01-02 (0.10 fixes required before W8).
 
-**0.10 development checkpoint:** W4 is integrated and [W5 runtime/startup validation](roadmap-implementation/v0.10/W5%20Startup%20Schema%20Validation.md) is implemented for review in PR #254. Its [candidate record](../../test-infra/api-compatibility/w5/README.md) contains full/provider/packed/deployed evidence and explicit raw API/platform dispositions. Reviewer acceptance, merge and final release certification remain separate; the APIs are not yet released.
+**0.10 development checkpoint:** W1 through W7 and the [SDK 11 upgrade](https://github.com/bazer/DataLinq/pull/276) are integrated on `v0.10`. The [five correctness fixes](#correctness-fixes-before-integration) precede W8 integration checks and W9 release verification. Earlier [W5 evidence](../../test-infra/api-compatibility/w5/README.md) applies to that candidate only.
 
 ## Purpose
 
@@ -157,6 +157,12 @@ Required outcomes:
 
 This workstream is independent of the adoption dependency chain and may land early. It is not authorization for a broad generator architecture rewrite.
 
+### Correctness fixes before integration
+
+The [0.10 milestone](https://github.com/bazer/DataLinq/milestone/2) includes five fixes before W8. Model generation must preserve exact decimal defaults ([#258](https://github.com/bazer/DataLinq/issues/258)), resolve type arguments ([#270](https://github.com/bazer/DataLinq/issues/270)) and use the correct values for scalar constants ([#271](https://github.com/bazer/DataLinq/issues/271)) and external enums ([#272](https://github.com/bazer/DataLinq/issues/272)). Disposing databases and test fixtures must keep per-instance metrics storage bounded ([#275](https://github.com/bazer/DataLinq/issues/275)).
+
+These fixes preserve the current model, provider and testing contracts. The [implementation order](roadmap-implementation/v0.10/Implementation%20Order%20and%20Integration%20Plan.md#correctness-fixes-before-w8) places them after the runtime upgrade. Query extensions and the separate 0.8 allocation target remain outside this change.
+
 ### Release Evidence
 
 Owner:
@@ -206,8 +212,9 @@ The condensed order is:
 6. integrate startup schema validation through the host boundary
 7. complete SQLite fixture creation, session-based seeding and DI replacement using the public testing package
 8. integrate source-alias correctness on its independent lane
-9. run provisional package, API, provider, compatibility, documentation, and benchmark evidence
-10. freeze one candidate and run final release closeout without feature additions
+9. integrate the SDK 11 and package changes, then verify the five correctness fixes
+10. run provisional package, API, provider, compatibility, documentation, and benchmark evidence
+11. freeze one candidate and run final release closeout without feature additions
 
 The detailed gates and safe parallel lanes live in the [0.10 Implementation Order and Integration Plan](roadmap-implementation/v0.10/Implementation%20Order%20and%20Integration%20Plan.md).
 

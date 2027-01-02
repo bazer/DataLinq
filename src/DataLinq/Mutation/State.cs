@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using DataLinq.Cache;
+using DataLinq.Diagnostics;
 using DataLinq.Logging;
 
 namespace DataLinq.Mutation;
@@ -73,10 +74,26 @@ public class State : IDisposable
     /// </summary>
     public void Dispose()
     {
-        Cache.Dispose();
+        var cache = Cache;
+        try { cache.Dispose(); }
+        finally { RetireMetrics(cache); }
     }
 
-    internal ValueTask DisposeAsyncCore() => Cache.DisposeAsyncCore();
+    internal async ValueTask DisposeAsyncCore()
+    {
+        var cache = Cache;
+        try { await cache.DisposeAsyncCore().ConfigureAwait(false); }
+        finally { RetireMetrics(cache); }
+    }
+
+    private void RetireMetrics(DatabaseCache cache)
+    {
+        // Once cache cleanup starts it cannot be rolled back, even if a notification
+        // closes the provider while the cache is still disposing. Validation alone
+        // leaves the cache usable and must preserve the registration.
+        if (cache.DisposalStarted && ReferenceEquals(Database.State, this))
+            DataLinqMetrics.Unregister(Database);
+    }
 
     internal void ValidateDisposal() => Cache.ValidateDisposal();
 }
