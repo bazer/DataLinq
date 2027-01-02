@@ -7,7 +7,7 @@
 
 **Target release:** 0.10.
 
-**Last reviewed:** 2026-09-17.
+**Last reviewed:** 2027-01-02 (pre-W8 correctness checks).
 
 **Depends on:** The required workstreams and gates in the [0.10 implementation roadmap](README.md) and [implementation order](Implementation%20Order%20and%20Integration%20Plan.md).
 
@@ -261,6 +261,20 @@ Required focused evidence:
 - focused unsupported diagnostic for syntax-only paths
 
 Acceptance: each focused lane passes before its implementation is considered complete, and failures remain attributable to one workstream.
+
+### Correctness fixes before W8
+
+Retain the failing example, regression results and tested commit for each [pre-W8 fix](Implementation%20Order%20and%20Integration%20Plan.md#correctness-fixes-before-w8). Repeat on the integrated build and exact candidate. Use .NET 10 and 11 for package consumers and .NET 10 for comparable benchmarks.
+
+| Issue | Required evidence |
+| --- | --- |
+| [#258](https://github.com/bazer/DataLinq/issues/258) | Compile generated models for server decimal defaults, including zero and high precision. Compare metadata, mutable values and SQL after regeneration. A string match alone cannot catch CS0182. |
+| [#270](https://github.com/bazer/DataLinq/issues/270) | Compare constants with literals through SQL, creation, validation and diff. Detect drift from 1,000 to 2,000. Regenerate twice, compile the preserved expression and exercise fresh and overwrite modes. Record large-project timing and allocation costs with and without constants. |
+| [#271](https://github.com/bazer/DataLinq/issues/271) | Check string, Boolean and integral constants in compiled models and file metadata. Omit a column on insert and verify the stored value. Change only a helper constant and compare incremental output with a clean build. |
+| [#272](https://github.com/bazer/DataLinq/issues/272) | Reverse same-named external enum declarations and file order. Verify stable SQL, integer defaults, native labels, computed members, incremental edits and regeneration without rewriting external files. |
+| [#275](https://github.com/bazer/DataLinq/issues/275) | Count retained provider and table states after repeated sync and async database and fixture disposal, including idle instances hidden by snapshots. Check live-provider isolation, concurrent recording, late callbacks, reset, and the documented totals after disposal. Review benchmark telemetry for changes. |
+
+For the source reader, verify invalid, ambiguous, cyclic, out-of-range and unavailable inputs fail before modifying existing files or databases. Retain the W7 alias controls and verify that normal regeneration preserves valid source expressions. Record unresolved failures under [#106](https://github.com/bazer/DataLinq/issues/106) before a release decision.
 
 ## RE10-2: Full Test Matrix
 
