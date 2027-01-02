@@ -19,7 +19,7 @@ internal static class FileConstantValidation
         {
             var node = pending.Pop();
             var current = node.SyntaxTree == model.SyntaxTree ? model : model.Compilation.GetSemanticModel(node.SyntaxTree);
-            if (DependsOnConditionalSource(node))
+            if (DependsOnConditionalSource(current, node))
                 return $"Conditional compilation affects '{node}' in {node.SyntaxTree.FilePath}.";
             if (current.GetDiagnostics(node.Span).FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error) is { } error)
                 return error.ToString();
@@ -41,7 +41,46 @@ internal static class FileConstantValidation
         return null;
     }
 
-    private static bool DependsOnConditionalSource(SyntaxNode node)
+    internal static bool DependsOnConditionalSource(SemanticModel model, SyntaxNode node)
+    {
+        if (DependsOnConditionalSource(node))
+            return true;
+
+        // Only a simple name can depend on an import. Include global usings
+        // from other trees, and ignore imports unrelated to the bound names.
+        var scopes = model.GetImportScopes(node.SpanStart);
+        foreach (var name in node.DescendantNodesAndSelf().OfType<SimpleNameSyntax>())
+        {
+            if (name.Parent is MemberAccessExpressionSyntax access && access.Name == name ||
+                name.Parent is QualifiedNameSyntax qualified && qualified.Right == name ||
+                name.Parent is AliasQualifiedNameSyntax aliasName && aliasName.Name == name)
+                continue;
+
+            if (name is IdentifierNameSyntax identifier && model.GetAliasInfo(identifier) is { } alias)
+            {
+                if (alias.DeclaringSyntaxReferences.Any(r => DependsOnConditionalSource(r.GetSyntax())))
+                    return true;
+                continue;
+            }
+
+            var symbol = model.GetSymbolInfo(name).Symbol;
+            if (symbol is IMethodSymbol { MethodKind: MethodKind.Constructor } constructor)
+                symbol = constructor.ContainingType;
+            if (symbol?.ContainingSymbol is not INamespaceOrTypeSymbol container)
+                continue;
+
+            foreach (var scope in scopes)
+            foreach (var import in scope.Imports)
+            {
+                if (SymbolEqualityComparer.Default.Equals(import.NamespaceOrType, container) &&
+                    import.DeclaringSyntaxReference is { } reference && DependsOnConditionalSource(reference.GetSyntax()))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    internal static bool DependsOnConditionalSource(SyntaxNode node)
     {
         var root = node.SyntaxTree.GetRoot();
         if (!root.ContainsDirectives)

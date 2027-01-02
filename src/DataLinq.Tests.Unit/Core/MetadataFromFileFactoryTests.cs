@@ -17,6 +17,66 @@ namespace DataLinq.Tests.Unit.Core;
 public class MetadataFromFileFactoryTests
 {
     [Test]
+    [Arguments("using Which = First.Width;", "using Which = Second.Width;", "Which.Value")]
+    [Arguments("using First;", "using Second;", "Width.Value")]
+    [Arguments("using static First.Width;", "using static Second.Width;", "Value")]
+    [Arguments("global using Which = First.Width;", "global using Which = Second.Width;", "Which.Value")]
+    [Arguments("global using First;", "global using Second;", "Width.Value")]
+    public async Task TypeConstants_ConditionalImportsFail(string alternate, string active, string length)
+    {
+        using var fixture = new ExternalEnumProjectFixture();
+        fixture.UseType($"DatabaseType.MariaDB, \"varchar\", {length}");
+        var row = Path.Combine(fixture.ModelDirectory, "ExternalEnumRow.cs");
+        var source = File.ReadAllText(row).Replace("using First; using Second;", "");
+        var imports = $"#if CUSTOM\n{alternate}\n#else\n{active}\n#endif\n";
+        if (active.StartsWith("global ", StringComparison.Ordinal))
+            File.WriteAllText(Path.Combine(fixture.ModelDirectory, "..", "Imports.cs"), imports);
+        else
+            source = imports + source;
+        File.WriteAllText(row, source);
+
+        var result = new MetadataFromFileFactory(new()).ReadFiles("ExternalEnumDb", [fixture.ModelDirectory]);
+        await Assert.That(result.HasFailed).IsTrue();
+        await Assert.That(result.Failure.Value.Message).Contains("Conditional compilation");
+    }
+
+    [Test]
+    public async Task TypeConstants_ConditionalLiteralFailsButUnrelatedDirectivesAreIgnored()
+    {
+        using var fixture = new ExternalEnumProjectFixture();
+        fixture.UseType("DatabaseType.MariaDB, \"varchar\", 1000");
+        var row = Path.Combine(fixture.ModelDirectory, "ExternalEnumRow.cs");
+        var source = "#if CUSTOM\nusing Unused = First.Width;\n#else\nusing Unused = Second.Width;\n#endif\n" + File.ReadAllText(row);
+        File.WriteAllText(row, source);
+        await Assert.That(fixture.Read().TableModels.Length).IsEqualTo(1);
+
+        const string attribute = "Type(DatabaseType.MariaDB, \"varchar\", 1000)";
+        File.WriteAllText(row, source.Replace(attribute, $"\n#if CUSTOM\n{attribute.Replace("1000", "333")}\n#else\n{attribute}\n#endif\n"));
+        var result = new MetadataFromFileFactory(new()).ReadFiles("ExternalEnumDb", [fixture.ModelDirectory]);
+        await Assert.That(result.HasFailed).IsTrue();
+        await Assert.That(result.Failure.Value.Message).Contains("Conditional compilation");
+    }
+
+    [Test]
+    public async Task TypeConstants_QualifiedProviderCanBindToNestedSourceType()
+    {
+        using var fixture = new ExternalEnumProjectFixture();
+        fixture.UseType("DataLinq.DatabaseType.MariaDB, \"varchar\", 1000");
+        File.WriteAllText(Path.Combine(fixture.ModelDirectory, "Providers.cs"), """
+            namespace ExternalEnumProject;
+            static class DataLinq
+            {
+                public static class DatabaseType
+                {
+                    public const global::DataLinq.DatabaseType MariaDB = global::DataLinq.DatabaseType.SQLite;
+                }
+            }
+            """);
+        var type = fixture.Read().TableModels.Single().Table.Columns.Single(c => c.DbName == "reference").DbTypes.Single();
+        await Assert.That(type.DatabaseType).IsEqualTo(DatabaseType.SQLite);
+    }
+
+    [Test]
     [Arguments("Limits.Provider, Limits.Name, Limits.Length")]
     [Arguments("name: Limits.Name, length: Limits.Length, databaseType: Limits.Provider")]
     [Arguments("DatabaseType.MariaDB, \"varchar\", 500 * 2")]

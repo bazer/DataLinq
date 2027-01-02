@@ -155,6 +155,10 @@ public class MetadataFromFileFactory
             tree.GetRoot().DescendantNodes().OfType<BaseTypeDeclarationSyntax>()
                 .Any(type => type.Identifier.ValueText == nameof(DatabaseType))));
 
+        var conditionalImports = new Lazy<bool>(() => trees.Concat(externalTrees).Any(tree =>
+            tree.GetRoot().ContainsDirectives && tree.GetRoot().DescendantNodes().OfType<UsingDirectiveSyntax>()
+                .Any(FileConstantValidation.DependsOnConditionalSource)));
+
         var factory = new MetadataFromModelsFactory(new MetadataFromInterfacesFactoryOptions
         {
             RemoveInterfacePrefix = options.RemoveInterfacePrefix,
@@ -164,7 +168,9 @@ public class MetadataFromFileFactory
             TypeAttributeResolver = syntax =>
             {
                 if (SyntaxParser.TryReadLiteralType(syntax) is { } literal &&
-                    !NeedsProviderBinding(syntax, globalAliases, providerShadow))
+                    !NeedsProviderBinding(syntax, globalAliases, providerShadow) &&
+                    !FileConstantValidation.DependsOnConditionalSource(syntax) &&
+                    (!conditionalImports.Value || !FileConstantValidation.DependsOnConditionalSource(GetModel(syntax.SyntaxTree), syntax)))
                     return literal;
 
                 var model = GetModel(syntax.SyntaxTree);
@@ -199,7 +205,7 @@ public class MetadataFromFileFactory
             return false;
 
         var receiver = member.Expression.GetFirstToken().ValueText;
-        if (receiver == nameof(DatabaseType) && providerShadow.Value)
+        if (providerShadow.Value)
             return true;
 
         return globals.Concat(syntax.Ancestors().SelectMany(scope => scope switch
